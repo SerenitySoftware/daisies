@@ -392,6 +392,10 @@ class Chain:
     def __str__(self) -> str:
         return str(self._wrapped)
 
+    def __format__(self, format_spec: str) -> str:
+        self._fail_if_strict()
+        return super().__format__(format_spec)
+
     def __hash__(self) -> int:
         return hash(self._wrapped)
 
@@ -523,7 +527,14 @@ class Chain:
     def __ne__(self, other: object) -> bool:
         return self._wrapped != self.__maybe_unwrap(other)
 
+    def _check_operands(self, other: Any) -> None:
+        # Check before any None/zero shortcut can hide a missing operand.
+        self._fail_if_strict()
+        if isinstance(other, Chain):
+            other._fail_if_strict()
+
     def __gt__(self, other: Any) -> bool:
+        self._check_operands(other)
         comparison = self._wrapped
         if comparison is None:
             comparison = 0
@@ -531,6 +542,7 @@ class Chain:
         return comparison > other
 
     def __ge__(self, other: Any) -> bool:
+        self._check_operands(other)
         comparison = self._wrapped
         if comparison is None:
             comparison = 0
@@ -538,6 +550,7 @@ class Chain:
         return comparison >= other
 
     def __lt__(self, other: Any) -> bool:
+        self._check_operands(other)
         comparison = self._wrapped
         if comparison is None:
             comparison = 0
@@ -545,6 +558,7 @@ class Chain:
         return comparison < other
 
     def __le__(self, other: Any) -> bool:
+        self._check_operands(other)
         comparison = self._wrapped
         if comparison is None:
             comparison = 0
@@ -552,6 +566,7 @@ class Chain:
         return comparison <= other
 
     def __add__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if self._wrapped is None:
             return self.__maybe_wrap(other)
 
@@ -562,6 +577,7 @@ class Chain:
         return Chain(self._wrapped + other)
 
     def __sub__(self, other: Any) -> Chain:
+        self._check_operands(other)
         other = self.__maybe_unwrap(other)
         if self._wrapped is None:
             return Chain(None if other is None else -other)
@@ -572,90 +588,105 @@ class Chain:
         return Chain(self._wrapped - other)
 
     def __mul__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if self._wrapped is None or not other:
             return Chain(0)
 
         return Chain(self._wrapped * self.__maybe_unwrap(other))
 
     def __truediv__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if self._wrapped is None or not other:
             return Chain(0)
 
         return Chain(self._wrapped / self.__maybe_unwrap(other))
 
     def __floordiv__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if self._wrapped is None or not other:
             return Chain(0)
 
         return Chain(self._wrapped // self.__maybe_unwrap(other))
 
     def __mod__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if self._wrapped is None or not other:
             return Chain(0)
 
         return Chain(self._wrapped % self.__maybe_unwrap(other))
 
     def __pow__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if self._wrapped is None or self.__maybe_unwrap(other) is None:
             return Chain(0)
 
         return Chain(self._wrapped ** self.__maybe_unwrap(other))
 
     def __radd__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if self._wrapped is None:
             return self.__maybe_wrap(other)
 
         return Chain(self.__maybe_unwrap(other) + self._wrapped)
 
     def __rsub__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if self._wrapped is None:
             return self.__maybe_wrap(other)
 
         return Chain(self.__maybe_unwrap(other) - self._wrapped)
 
     def __rmul__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if self._wrapped is None or not other:
             return Chain(0)
 
         return Chain(self.__maybe_unwrap(other) * self._wrapped)
 
     def __rtruediv__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if not self._wrapped:
             return Chain(0)
 
         return Chain(self.__maybe_unwrap(other) / self._wrapped)
 
     def __rfloordiv__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if not self._wrapped:
             return Chain(0)
 
         return Chain(self.__maybe_unwrap(other) // self._wrapped)
 
     def __rmod__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if not self._wrapped:
             return Chain(0)
 
         return Chain(self.__maybe_unwrap(other) % self._wrapped)
 
     def __rpow__(self, other: Any) -> Chain:
+        self._check_operands(other)
         if self._wrapped is None:
             return Chain(0)
 
         return Chain(self.__maybe_unwrap(other) ** self._wrapped)
 
     def __int__(self) -> int:
+        self._fail_if_strict()
         if self._wrapped is None:
             return 0
 
         return int(self._wrapped)
 
     def __float__(self) -> float:
+        self._fail_if_strict()
         if self._wrapped is None:
             return 0.0
 
         return float(self._wrapped)
 
     def __index__(self) -> int:
+        self._fail_if_strict()
         if self._wrapped is None:
             return 0
 
