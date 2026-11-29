@@ -103,12 +103,12 @@ class TestTraceLeavesNavigationAlone(unittest.TestCase):
         assert data.user.address.is_missing()
         assert data.user.address.fallback("elsewhere") == "elsewhere"
 
-    def test_the_dict_view_proxies_still_resolve(self):
+    def test_uncalled_dict_views_are_missing_but_calls_still_work(self):
         data = Chain({"user": {"theme": "dark"}})
 
         assert data.user.keys() == ["theme"]
-        assert data.user.keys.trace() == "user.keys: resolved"
-        # Off a non-dict the proxy stays null-tolerant, so it still resolved.
+        assert data.user.keys.trace() == "user.keys: missing"
+        # Calls off non-dicts stay null-tolerant.
         assert data.user.theme.keys() == []
         assert data.missing.keys.trace() == "missing.keys: missing at missing"
 
