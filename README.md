@@ -486,7 +486,18 @@ print(data.user.email.is_missing())  # True
 print(data.user.email.trace())       # "user.email: missing"
 ```
 
-Only *unwrapping* is refused — `.value()` with no default, calling the chain, `.dict()`, `.list()`, `.json()`, and `.pluck()`. Navigating through a missing hop is still fine, and an explicit `None` is a resolved value, so a field the vendor deliberately nulled out never raises.
+Strict mode checks `.value()` with no default, calling the chain, `.dict()`, `.list()`, `.json()`, `.pluck()`, iteration, `len()`, membership, and implicit uses: f-strings and `format()`, `int()`, `float()`, integer indexes, arithmetic, and ordering (`<`, `<=`, `>`, `>=`). Arithmetic and ordering check both Chain operands, even when a zero or `None` would otherwise return a default.
+
+```python
+data = Chain({"user": {}}, strict=True)
+f"Age: {data.user.agee}"  # raises MissingPathError: user.agee: missing
+int(data.user.agee)       # raises MissingPathError: user.agee: missing
+data.user.agee + 5       # raises MissingPathError: user.agee: missing
+0 * data.user.agee       # raises MissingPathError: user.agee: missing
+data.user.agee > 18      # raises MissingPathError: user.agee: missing
+```
+
+Navigating and inspecting a missing node stay silent: `str()`, `repr()`, `bool()`, equality (`==`, `!=`), `.exists()`, `.is_missing()`, and `.trace()` keep their usual behavior. In particular, `str(missing)` still returns `"None"` for logging; a bare f-string checks strict mode through `__format__`. An explicit f-string conversion such as `f"{node!s}"` or `f"{node!r}"` uses the silent conversion first. Nonempty format specs retain their existing `TypeError` on resolved values. An explicit `None` is a resolved value, so strict mode still permits its usual defaults.
 
 #### Turning it on for code you didn't wrap
 When the `Chain` is built somewhere you don't control — a fixture, a client library, a helper — use the `daisies.strict()` context manager instead of the constructor flag:
