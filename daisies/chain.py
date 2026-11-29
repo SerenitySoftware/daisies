@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from difflib import get_close_matches
+from threading import Lock
 from typing import Any, TypeVar, overload
 
 from .sniff import isdictlike, isiterable, islistlike, isnestable
@@ -36,9 +37,11 @@ _JSON_KEY_TYPES = (str, int, float, bool, type(None))
 # the thread — or the async task — that opened it.
 _STRICT: ContextVar[bool] = ContextVar("daisies_strict", default=False)
 
-# The observer notified whenever a hop fails to resolve. Also a ContextVar, so
-# a test can scope one to itself without disturbing a process-wide registration.
-_ON_MISSING: ContextVar[Callable[[str], Any] | None] = ContextVar("daisies_on_missing", default=None)
+# An unset context inherits the process default; None explicitly mutes it.
+_ON_MISSING: ContextVar[Any] = ContextVar("daisies_on_missing", default=_UNSET)
+# Each registration has its own identity, even when callbacks are identical.
+_DEFAULT_ON_MISSING: tuple[object, Callable[[str], Any] | None] = (object(), None)
+_OBSERVER_LOCK = Lock()
 
 
 class MissingPathError(Exception):
@@ -80,16 +83,33 @@ def strict() -> Iterator[None]:
 class _MissingObserver:
     """The handle :func:`on_missing` hands back. See there for what it does."""
 
-    __slots__ = ("_token",)
+    __slots__ = ("_token", "_registration", "_previous")
 
     def __init__(self, callback: Callable[[str], Any] | None) -> None:
-        self._token = _ON_MISSING.set(callback)
+        global _DEFAULT_ON_MISSING
+        self._token = None
+        self._registration = (object(), callback)
+        with _OBSERVER_LOCK:
+            self._previous = _DEFAULT_ON_MISSING
+            _DEFAULT_ON_MISSING = self._registration
+
+    def _restore_default(self) -> None:
+        global _DEFAULT_ON_MISSING
+        with _OBSERVER_LOCK:
+            # Do not overwrite a later bare registration from another thread.
+            if _DEFAULT_ON_MISSING is self._registration:
+                _DEFAULT_ON_MISSING = self._previous
 
     def __enter__(self) -> None:
+        self._restore_default()
+        self._token = _ON_MISSING.set(self._registration[1])
         return None
 
     def __exit__(self, *exc_info: Any) -> None:
-        _ON_MISSING.reset(self._token)
+        if self._token is None:
+            self._restore_default()
+        else:
+            _ON_MISSING.reset(self._token)
 
 
 def on_missing(callback: Callable[[str], Any] | None) -> _MissingObserver:
@@ -114,11 +134,15 @@ def on_missing(callback: Callable[[str], Any] | None) -> _MissingObserver:
     Strictly observational: it never changes what navigation returns, anything
     the callback raises is swallowed rather than surfacing at the call site,
     and a callback that navigates missing data itself won't re-enter. When no
-    observer is registered the cost is a single context lookup per miss.
+    observer is registered the cost is a context lookup and a default lookup.
 
-    Pass ``None`` to unregister. The return value can be used as a context
-    manager to scope the registration instead, restoring the previous observer
-    on the way out::
+    A bare call sets the process default, including for existing worker threads.
+    Pass ``None`` to unregister that default. Callbacks may run concurrently in
+    multiple threads and must protect any shared state they update.
+
+    The return value can be used as a context manager instead, overriding the
+    default only in the current thread or async context. ``None`` mutes that
+    context. Leaving the block restores its previous observer::
 
         with daisies.on_missing(seen.append):
             ...
@@ -129,6 +153,8 @@ def on_missing(callback: Callable[[str], Any] | None) -> _MissingObserver:
 def _notify_missing(path: tuple[str, ...]) -> None:
     """Hand one failed hop to the registered observer, if there is one."""
     callback = _ON_MISSING.get()
+    if callback is _UNSET:
+        callback = _DEFAULT_ON_MISSING[1]
     if callback is None:
         return
 
