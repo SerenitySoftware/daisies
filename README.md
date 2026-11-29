@@ -98,9 +98,8 @@ print(data.age + 10)  # 40
 
 
 ### Usage: Numeric values and arithmetic operations
-Daisies allows you to work with numeric values and perform arithmetic operations on them,
-but certain operations work differently from usual to ensure that you don't raise errors,
-such as coercing `None` values to zero.
+Daisies allows you to work with numeric values and perform arithmetic operations on them.
+Missing and `None` values get special handling, as shown below.
 
 ```python
 data = Chain({
@@ -116,6 +115,23 @@ print(data.quantity ** 3)  # 125
 # Chain even allows division by zero, returning 0 instead.
 # Not even Stephen Hawking could do that.
 print(data.missing / 0)  # 0
+```
+
+Arithmetic and ordering operators assume that present values have compatible types.
+They do not convert numeric text to numbers: `data.n + 1` and `data.n > 1` raise
+`TypeError` when `n` is `"5"`; `data.n + 1` also raises when `n` is `{}`.
+A missing `n` instead gives `1` for `data.n + 1` and `False` for `data.n > 1`.
+
+When a field may contain the wrong type, convert it explicitly with
+`.value(int, default=0)` before doing arithmetic or comparing it:
+
+```python
+data = Chain({"n": "5", "invalid": {}})
+
+print(data.n.value(int, default=0) + 1)  # 6
+print(data.n.value(int, default=0) > 1)  # True
+print(data.invalid.value(int, default=0) + 1)  # 1: conversion failed, so use 0
+print(data.missing.value(int, default=0) > 1)  # False: missing, so use 0
 ```
 
 ### Usage: Lists and other iterables
