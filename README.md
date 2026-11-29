@@ -1,6 +1,22 @@
 # Daisies
 Daisies is a Python library that provides easy, safe navigation for complex objects.
 
+> **Unreleased documentation:** This README describes the `master` branch.
+> `pip install daisies` currently installs **0.4.0** from
+> [PyPI](https://pypi.org/project/daisies/). For that version, use the
+> [0.4.0 README](https://github.com/SerenitySoftware/daisies/blob/v0.4.0/README.md).
+> `.trace()`, `.pluck()`, strict mode (`Chain(..., strict=True)`, `daisies.strict()`,
+> `MissingPathError`, `CoercionError`), `on_missing()`, payload tab completion,
+> numeric formatting, unary operators and rounding, and the fixes described below
+> are on `master` and are **not yet published**. To use these examples, install
+> the development version from the repository (requires Git):
+>
+> ```bash
+> python -m pip install --upgrade "daisies @ git+https://github.com/SerenitySoftware/daisies.git@master"
+> ```
+>
+> This installs unreleased code; it can change before the next PyPI release.
+
 ```python
 
 from daisies import Chain
