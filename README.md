@@ -75,6 +75,24 @@ Daisies aims to be as simple and intuitive as possible, so you can use it withou
 For the most part, you can just use Daisies and pretend that you're working with the raw data directly.
 However, there are some important differences to be aware of, especially when working with scalar values, arithmetic operations, and identity comparisons.
 
+### Usage: Formatting values
+
+F-strings and `format()` use the wrapped value's format rules:
+
+```python
+data = Chain({"total": 12.345, "name": "Ada", "qty": 12345})
+assert f"Total: ${data.total:.2f}" == "Total: $12.35"
+assert f"{data.name:>10}" == "       Ada"
+assert f"{data.qty:,}" == "12,345"
+assert f"{data.absent:.2f}" == ""
+```
+
+Missing paths produce an empty string for any format spec in tolerant mode;
+strict mode raises `MissingPathError`. Explicit `None` keeps Python's behavior:
+an empty spec gives `"None"`, and a nonempty spec raises `TypeError`. Invalid
+specs and errors from a resolved value's own formatter also raise as usual.
+`str(missing)` and explicit `!s` or `!r` conversions still give `"None"`.
+
 ### Usage: Scalar values
 Daisies allows you to seamlessly work with scalar values, such as strings, integers, and Booleans.
 This allows you to operate on your data naturally.
@@ -558,7 +576,7 @@ data.user.agee + 5       # raises MissingPathError: user.agee: missing
 data.user.agee > 18      # raises MissingPathError: user.agee: missing
 ```
 
-Navigating and inspecting a missing node stay silent: `str()`, `repr()`, `bool()`, equality (`==`, `!=`), `.exists()`, `.is_missing()`, and `.trace()` keep their usual behavior. In particular, `str(missing)` still returns `"None"` for logging; a bare f-string checks strict mode through `__format__`. An explicit f-string conversion such as `f"{node!s}"` or `f"{node!r}"` uses the silent conversion first. Nonempty format specs retain their existing `TypeError` on resolved values. An explicit `None` is a resolved value, so strict mode still permits its usual defaults.
+Navigating and inspecting a missing node stay silent: `str()`, `repr()`, `bool()`, equality (`==`, `!=`), `.exists()`, `.is_missing()`, and `.trace()` keep their usual behavior. In particular, `str(missing)` still returns `"None"` for logging; a bare f-string checks strict mode through `__format__`. An explicit f-string conversion such as `f"{node!s}"` or `f"{node!r}"` uses the silent conversion first. Format specs on resolved values follow the wrapped value's rules. An explicit `None` is a resolved value, so strict mode still permits its usual defaults.
 
 #### Turning it on for code you didn't wrap
 When the `Chain` is built somewhere you don't control — a fixture, a client library, a helper — use the `daisies.strict()` context manager instead of the constructor flag:
