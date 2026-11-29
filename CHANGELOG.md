@@ -2,6 +2,11 @@
 
 ## Unreleased — next minor release
 
+- Behavior change: a dotted builtin-method name no longer resolves as a field
+  unless called. For example, a string's `.title` now reports missing, uses
+  defaults and raises on strict unwrap, while `.title()` still calls the method.
+  Real keys, stored attributes and custom Python methods keep their behavior.
+
 - Bare `on_missing(callback)` registrations now apply across threads, including
   existing thread pools. The `with` form stays scoped to the current thread or
   async context; `with on_missing(None)` temporarily mutes that context.

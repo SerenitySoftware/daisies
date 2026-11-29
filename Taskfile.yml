@@ -27,3 +27,7 @@ tasks:
       - '{{.POETRY}} run flake8 .'
       - '{{.POETRY}} run coverage run -m pytest'
       - '{{.POETRY}} run coverage report --show-missing'
+  coverage:xml:
+    desc: Export the library coverage report (pass coverage arguments after --)
+    cmds:
+      - '{{.POETRY}} run coverage xml {{.CLI_ARGS}}'

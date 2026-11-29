@@ -59,6 +59,14 @@ You want data? Just go get it.
 Simply wrap your raw data in a `Chain` object, which allows you to access its attributes using the dot notation.
 If a key, attribute, or list index does not exist, the Chain object will return `None` instead of raising an exception.
 
+A dotted builtin method name only works as a method call: `data.name.title()`
+still calls the string method, but `data.name.title` reads as missing data,
+just like `data.name["title"]`. `.exists()` returns `False`, `.trace()` reports
+missing, `.value(default="Untitled")` returns the default, and strict mode
+raises on an unwrap without a default. This changes earlier behavior, which
+returned the method as a field. Real keys, stored attributes and custom Python
+methods still win over builtin methods.
+
 This is particularly useful when dealing with complex data structures, such as JSON responses from APIs, where you can't always guarantee the presence of every key or index.
 
 Reading an object's property or looking up an item with `[...]` also treats

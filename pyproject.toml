@@ -39,6 +39,10 @@ coverage = "^7.13.5"
 line-length = 120
 target-version = ["py310", "py311", "py312", "py313"]
 
+[tool.coverage.run]
+source = ["daisies"]
+omit = ["daisies/tests/*"]
+
 [tool.coverage.report]
 fail_under = 100
 
