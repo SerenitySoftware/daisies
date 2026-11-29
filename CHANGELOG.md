@@ -2,6 +2,9 @@
 
 ## Unreleased — next minor release
 
+- Behavior change: a wrapped string now iterates as empty instead of yielding
+  its characters, matching `.list()`; use `.value()` to iterate the characters.
+
 - Behavior change: `.values()` and `.items()` now return Chain-wrapped values
   with key paths (keys stay raw); use `.value()` for raw data. Iterating a dict
   directly now reports key paths such as `users['u1']`.
