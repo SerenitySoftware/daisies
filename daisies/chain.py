@@ -560,7 +560,12 @@ class Chain:
             return self._navigate(step, _MISSING)
 
         if self._exists and wrapped is not None:
-            got = getattr(wrapped, name, _MISSING)
+            try:
+                got = getattr(wrapped, name, _MISSING)
+            except _COERCION_FAILURES:
+                # A property may fail while reading data of the wrong shape.
+                # Record that hop, including view names, as missing data.
+                return self._navigate(step, _MISSING)
             if got is not _MISSING:
                 # A real attribute wins over the keys()/values()/items()
                 # proxies just as a data key does above, so an object with a
@@ -581,13 +586,9 @@ class Chain:
         if self._exists and (isdictlike(self._wrapped) or isiterable(self._wrapped)):
             try:
                 item = self._wrapped[key]
-            except (KeyError, IndexError, TypeError):
-                # TypeError is the wrong-container case, not a wrong-key one:
-                # a string key on a list or a string, a float index, an
-                # unhashable key. That is the same "the vendor sent a different
-                # shape" family _COERCION_FAILURES absorbs, and the dotted form
-                # of the same path already resolves to None, so bracket lookup
-                # records it as a missed hop rather than raising at the caller.
+            except _COERCION_FAILURES:
+                # Match property reads and value conversion: absorb data-shape
+                # failures, while errors such as RuntimeError still surface.
                 pass
 
         return self._navigate(f"[{key!r}]", item)
