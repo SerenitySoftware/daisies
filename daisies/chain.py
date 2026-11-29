@@ -144,7 +144,16 @@ def _notify_missing(path: tuple[str, ...]) -> None:
 
 
 class Chain:
-    __slots__ = ("_wrapped", "_exists", "_path", "_missed_at", "_strict", "_coercion_failed")
+    __slots__ = (
+        "_wrapped",
+        "_exists",
+        "_path",
+        "_missed_at",
+        "_strict",
+        "_view",
+        "_pending_missing",
+        "_coercion_failed",
+    )
 
     _wrapped: Any
     _exists: bool
@@ -164,7 +173,15 @@ class Chain:
         # None pins nothing and defers to the ambient ``daisies.strict()``
         # region, if any; True or False pin this chain either way.
         self._strict = strict
+        self._view: tuple[Any, str] | None = None
+        self._pending_missing = False
         self._coercion_failed = None
+
+    def _use_as_data(self) -> None:
+        """Report an ambiguous view name once its node is used as data."""
+        if self._pending_missing:
+            self._pending_missing = False
+            _notify_missing(self._path)
 
     def _fail_if_strict(self) -> None:
         """Refuse to hand back a stand-in for a hop that never resolved.
@@ -173,6 +190,7 @@ class Chain:
         strict chain behaves identically right up to the moment it would have
         quietly substituted ``None``, ``{}``, ``[]``, or ``"null"``.
         """
+        self._use_as_data()
         if self._exists:
             return
 
@@ -184,6 +202,10 @@ class Chain:
         return repr(self._wrapped)
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        if self._view is not None:
+            wrapped, name = self._view
+            # Match the old zero-argument proxy, including its TypeError.
+            return (lambda: _dict_view(wrapped, name))(*args, **kwargs)
         self._fail_if_strict()
         if callable(self._wrapped):
             return self._wrapped(*args, **kwargs)
@@ -225,6 +247,7 @@ class Chain:
                 f".value() takes a callable to coerce with, got {type_!r}; "
                 f"to supply a default write .value(default={type_!r})"
             )
+        self._use_as_data()
         has_default = default is not _UNSET
         if not has_default:
             self._fail_if_strict()
@@ -322,10 +345,12 @@ class Chain:
         Falsy values and an explicit ``None`` still exist. Only a failed key,
         index, or attribute lookup is missing.
         """
+        self._use_as_data()
         return self._exists
 
     def is_missing(self) -> bool:
         """Return whether navigation failed to resolve this node."""
+        self._use_as_data()
         return not self._exists
 
     def fallback(self, fallback: Any) -> Chain:
@@ -334,6 +359,7 @@ class Chain:
         The fallback may be another :class:`Chain` or a plain value. The
         result always remains wrapped so navigation can continue.
         """
+        self._use_as_data()
         if self._exists:
             return self
 
@@ -426,6 +452,7 @@ class Chain:
 
         Never raises on odd input, in keeping with the library's philosophy.
         """
+        self._use_as_data()
         lines: list[str] = []
         _tree_walk(None, self._wrapped, "", True, True, 0, max_depth, max_items, lines)
         return "\n".join(lines)
@@ -438,6 +465,7 @@ class Chain:
         return super().__format__(format_spec)
 
     def __hash__(self) -> int:
+        self._use_as_data()
         return hash(self._wrapped)
 
     def __dir__(self) -> list[str]:
@@ -465,7 +493,7 @@ class Chain:
 
         return sorted(names)
 
-    def _navigate(self, step: str, obj: Any) -> Chain:
+    def _navigate(self, step: str, obj: Any, *, view: tuple[Any, str] | None = None) -> Chain:
         """Wrap the result of one navigation hop, carrying the trace path along.
 
         The path grows by ``step``, and ``_missed_at`` latches onto the *first*
@@ -473,11 +501,15 @@ class Chain:
         navigation carried on afterwards.
         """
         chain = Chain(obj, strict=self._strict)
+        chain._view = view
         chain._path = self._path + (step,)
         chain._missed_at = self._missed_at
         if chain._missed_at is None and obj is _MISSING:
             chain._missed_at = chain._path
-            _notify_missing(chain._path)
+            if view is None:
+                _notify_missing(chain._path)
+            else:
+                chain._pending_missing = True
 
         return chain
 
@@ -485,6 +517,7 @@ class Chain:
         if name.startswith("__") and name.endswith("__"):
             raise AttributeError(name)
 
+        self._use_as_data()
         wrapped = self._wrapped
         step = f".{name}"
 
@@ -496,7 +529,7 @@ class Chain:
                 # "items". Reach a shadowed proxy via the method call instead.
                 return self._navigate(step, got)
             if name in ("keys", "values", "items"):
-                return self._navigate(step, lambda: _dict_view(wrapped, name))
+                return self._navigate(step, _MISSING, view=(wrapped, name))
             return self._navigate(step, _MISSING)
 
         if self._exists and wrapped is not None:
@@ -516,6 +549,7 @@ class Chain:
         return self._navigate(step, _MISSING)
 
     def __getitem__(self, key: Any) -> Chain:
+        self._use_as_data()
         item = _MISSING
         if self._exists and (isdictlike(self._wrapped) or isiterable(self._wrapped)):
             try:
@@ -560,12 +594,15 @@ class Chain:
             return 0
 
     def __bool__(self) -> bool:
+        self._use_as_data()
         return bool(self._wrapped)
 
     def __eq__(self, other: object) -> bool:
+        self._use_as_data()
         return self._wrapped == self.__maybe_unwrap(other)
 
     def __ne__(self, other: object) -> bool:
+        self._use_as_data()
         return self._wrapped != self.__maybe_unwrap(other)
 
     def _check_operands(self, other: Any) -> None:
@@ -743,6 +780,7 @@ class Chain:
     @staticmethod
     def __maybe_unwrap(obj: Any) -> Any:
         if isinstance(obj, Chain):
+            obj._use_as_data()
             return obj._wrapped
 
         return obj

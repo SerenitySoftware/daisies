@@ -340,6 +340,33 @@ print(settings.user.missing.keys())  # [] — never raises
 
 A field literally named `keys`/`values`/`items` still wins on attribute access (`data.items[0]` navigates the field); reach the view via the method call on a dict that doesn't have that key. The same holds for a plain object: an order whose `items` attribute holds its line items navigates to those line items.
 
+Without the call, an absent dict key named `keys`, `values`, or `items` is missing data:
+
+```python
+order = daisies.Chain({"id": 1})
+print(order.items.exists())       # False
+print(order.items.trace())        # items: missing
+print(order.items.value())        # None
+print(order.items.json())         # null
+print(order.items.fallback([]).value())  # []
+print(order.items())              # [("id", 1)]
+```
+
+Strict mode rejects uses that unwrap this missing data, such as `.value()`, `.json()`,
+or iteration. Calling the view still works in strict mode. Calls on a non-dict or
+missing parent still return `[]`, including in strict mode.
+
+For these absent dict keys only, `on_missing` waits until the node is used as data.
+It fires once per node, on the first `.value()` (including one with a default),
+`.json()`, `.dict()`, `.list()`, `.fallback()`, `.pluck()`, `.exists()`,
+`.is_missing()`, `.tree()`, further attribute or bracket navigation, iteration,
+membership, `len()`, `bool()`, hashing, equality, ordering, arithmetic, numeric
+conversion, or formatting. Navigation to the view node, calling it, `repr()`,
+`str()`, `.trace()`, and tab completion do not fire it. Calling a node after
+using it as data still returns the view. A separate lookup creates a separate
+node and can report its own event. All other missing lookups keep their usual
+notification at navigation time.
+
 ### Usage: Absent vs. falsy with `.exists()` and `.is_missing()`
 `if data.count:` can't tell a genuine `0` from a missing key. `.exists()` and `.is_missing()` can — a present-but-falsy value (`0`, `""`, `[]`, `False`) exists; an absent one doesn't:
 
