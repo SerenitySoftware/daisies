@@ -61,6 +61,14 @@ If a key, attribute, or list index does not exist, the Chain object will return 
 
 This is particularly useful when dealing with complex data structures, such as JSON responses from APIs, where you can't always guarantee the presence of every key or index.
 
+Reading an object's property or looking up an item with `[...]` also treats
+`TypeError`, `ValueError`, `ArithmeticError`, `LookupError`, and `AttributeError`
+(including their subclasses) as a missing path. `.trace()` and `on_missing` name
+the failed lookup; strict mode raises `MissingPathError` when you unwrap it
+without a default. `RuntimeError` and other exceptions still raise, so bugs in
+property or lookup code remain visible. Calling a resolved method keeps its
+usual exceptions; this rule only covers reading an attribute or item.
+
 ## Usage
 Daisies aims to be as simple and intuitive as possible, so you can use it without having to write tons of code for null-checking and type validation.
 
