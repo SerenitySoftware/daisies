@@ -673,6 +673,27 @@ class Chain:
 
         return comparison <= other
 
+    def __neg__(self) -> Chain:
+        self._fail_if_strict()
+        value = 0 if self._wrapped is None else self._wrapped
+        return Chain(-value, strict=self._strict)
+
+    def __pos__(self) -> Chain:
+        self._fail_if_strict()
+        value = 0 if self._wrapped is None else self._wrapped
+        return Chain(+value, strict=self._strict)
+
+    def __abs__(self) -> Chain:
+        self._fail_if_strict()
+        value = 0 if self._wrapped is None else self._wrapped
+        return Chain(abs(value), strict=self._strict)
+
+    def __round__(self, ndigits: int | None = None) -> Chain:
+        self._fail_if_strict()
+        value = 0 if self._wrapped is None else self._wrapped
+        result = round(value) if ndigits is None else round(value, ndigits)
+        return Chain(result, strict=self._strict)
+
     def __add__(self, other: Any) -> Chain:
         self._check_operands(other)
         if self._wrapped is None:
