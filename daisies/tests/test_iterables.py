@@ -2,7 +2,7 @@ import unittest
 
 import pytest
 
-from daisies import Chain, MissingPathError, strict
+from daisies import Chain, MissingPathError, on_missing, strict
 
 
 class TestIterables(unittest.TestCase):
@@ -156,13 +156,48 @@ def test_explicit_tolerant_mode_overrides_strict_region(unwrap):
 
 
 @pytest.mark.parametrize("strict_mode", [False, True])
-@pytest.mark.parametrize("value, member", [([1, 2], 1), ({"a": 1, "b": 2}, "a"), ("ab", "a")])
+@pytest.mark.parametrize("value, member", [([1, 2], 1), ({"a": 1, "b": 2}, "a")])
 def test_real_containers_keep_iteration_length_and_membership(value, member, strict_mode):
     node = Chain({"users": value}, strict=strict_mode).users
     assert [row.value() for row in node] == list(value)
     assert len(node) == len(value)
     assert member in node
     assert "absent" not in node
+
+
+@pytest.mark.parametrize("strict_mode", [False, True, None])
+@pytest.mark.parametrize("value", ["", "urgent", "n/a", "日本語"])
+def test_strings_iterate_as_empty_without_changing_other_string_operations(value, strict_mode):
+    node = Chain({"tags": value}, strict=strict_mode).tags
+    with strict():
+        assert list(node) == []
+        assert next(iter(node), "empty") == "empty"
+        assert [tag.value() for tag in node] == []
+        assert node.list() == []
+        assert node.value() == value
+        assert list(node.value()) == list(value)
+        assert len(node) == len(value)
+        assert value in node
+        assert node[:2].value() == value[:2]
+        assert node.trace() == "tags: resolved"
+
+
+def test_string_rows_do_not_report_missing_fields_for_characters():
+    seen = []
+    with on_missing(seen.append):
+        assert [row.id.value() for row in Chain({"rows": "n/a"}).rows] == []
+    assert seen == []
+
+
+@pytest.mark.parametrize("factory", [list, tuple, set, iter, bytes, bytearray])
+def test_non_string_iterables_still_yield_wrapped_items_with_paths(factory):
+    raw = factory([97, 98])
+    node = Chain({"rows": raw}, strict=True).rows
+    rows = list(node)
+    assert sorted(row.value() for row in rows) == [97, 98]
+    assert [row.trace() for row in rows] == ["rows[0]: resolved", "rows[1]: resolved"]
+    with pytest.raises(MissingPathError, match=r"rows\[0\].id: missing"):
+        rows[0].id.value()
 
 
 def test_wrong_membership_operand_on_a_real_container_still_raises():

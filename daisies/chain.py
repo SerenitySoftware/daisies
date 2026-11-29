@@ -655,7 +655,7 @@ class Chain:
         # so even iter(missing) reports the unresolved path immediately.
         if isdictlike(self._wrapped):
             return (self._navigate(f"[{key!r}]", key) for key in self._wrapped.keys())
-        if isiterable(self._wrapped):
+        if islistlike(self._wrapped):
             return (self._navigate(f"[{index}]", item) for index, item in enumerate(self._wrapped))
 
         return iter(())
