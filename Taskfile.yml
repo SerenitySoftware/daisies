@@ -12,6 +12,10 @@ tasks:
     desc: Format Python code
     cmds:
       - '{{.POETRY}} run black .'
+  run:
+    desc: Run Python with the project environment (pass arguments after --)
+    cmds:
+      - '{{.POETRY}} run python {{.CLI_ARGS}}'
   test:
     desc: Run tests (pass pytest arguments after --)
     cmds:
@@ -22,4 +26,4 @@ tasks:
       - '{{.POETRY}} run black --check .'
       - '{{.POETRY}} run flake8 .'
       - '{{.POETRY}} run coverage run -m pytest'
-      - '{{.POETRY}} run coverage report'
+      - '{{.POETRY}} run coverage report --show-missing'

@@ -53,7 +53,7 @@ class TestIterables(unittest.TestCase):
         assert Chain(index).keys.list() == ["a", "b"]
         assert Chain(index).values.list() == [1, 2]
         # No `items` attribute on it, so that one still answers as a view.
-        assert Chain(index).items() == []
+        assert Chain(index).items() == [("keys", ["a", "b"]), ("values", [1, 2])]
 
     def test_lists(self):
         wrapped = Chain([1, 2, 3])
