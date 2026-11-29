@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields, is_dataclass
 from difflib import get_close_matches
+from inspect import getattr_static, isbuiltin, ismethoddescriptor
 from threading import Lock
 from typing import Any, TypeVar, overload
 
@@ -218,12 +219,12 @@ class Chain:
         # None pins nothing and defers to the ambient ``daisies.strict()``
         # region, if any; True or False pin this chain either way.
         self._strict = strict
-        self._view: tuple[Any, str] | None = None
+        self._view: tuple[Any, str] | Callable[..., Any] | None = None
         self._pending_missing = False
         self._coercion_failed = None
 
     def _use_as_data(self) -> None:
-        """Report an ambiguous view name once its node is used as data."""
+        """Report an ambiguous method name once its node is used as data."""
         if self._pending_missing:
             self._pending_missing = False
             _notify_missing(self._path)
@@ -269,9 +270,10 @@ class Chain:
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         if self._view is not None:
-            wrapped, name = self._view
-            # Match the old zero-argument proxy, including its TypeError.
-            return (lambda: _dict_view(wrapped, name))(*args, **kwargs)
+            if isinstance(self._view, tuple):
+                wrapped, name = self._view
+                return (lambda: _dict_view(wrapped, name))(*args, **kwargs)
+            return self._view(*args, **kwargs)
         self._fail_if_strict()
         if callable(self._wrapped):
             return self._wrapped(*args, **kwargs)
@@ -562,7 +564,7 @@ class Chain:
 
         return sorted(names)
 
-    def _navigate(self, step: str, obj: Any, *, view: tuple[Any, str] | None = None) -> Chain:
+    def _navigate(self, step: str, obj: Any, *, view: tuple[Any, str] | Callable[..., Any] | None = None) -> Chain:
         """Wrap the result of one navigation hop, carrying the trace path along.
 
         The path grows by ``step``, and ``_missed_at`` latches onto the *first*
@@ -611,6 +613,13 @@ class Chain:
                 # Record that hop, including view names, as missing data.
                 return self._navigate(step, _MISSING)
             if got is not _MISSING:
+                if isbuiltin(got):
+                    member = getattr_static(wrapped, name, None)
+                    # Builtin type methods are callable access, not fields.
+                    # Inspect without invoking descriptors again; stored
+                    # attributes and Python overrides still count as data.
+                    if ismethoddescriptor(member) or isinstance(member, staticmethod):
+                        return self._navigate(step, _MISSING, view=got)
                 # A real attribute wins over the keys()/values()/items()
                 # proxies just as a data key does above, so an object with a
                 # field named `items` navigates to the field.
