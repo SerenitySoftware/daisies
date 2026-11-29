@@ -125,6 +125,19 @@ print(data.quantity ** 3)  # 125
 print(data.missing / 0)  # 0
 ```
 
+Unary `-` and `+`, `abs()` and `round()` also return a `Chain` and use zero for
+missing or `None` values. They follow the wrapped value's numeric rules, including
+rounding precision. Strict mode still raises for a missing field.
+
+```python
+data = Chain({"balance": -12, "price": 12.345})
+print(-data.balance)  # 12
+print(+data.balance)  # -12
+print(abs(data.balance))  # 12
+print(round(data.price, 2))  # 12.35
+print(round(data.missing, 2))  # 0
+```
+
 Arithmetic and ordering operators assume that present values have compatible types.
 They do not convert numeric text to numbers: `data.n + 1` and `data.n > 1` raise
 `TypeError` when `n` is `"5"`; `data.n + 1` also raises when `n` is `{}`.
