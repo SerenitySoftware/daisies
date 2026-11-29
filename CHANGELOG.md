@@ -2,6 +2,10 @@
 
 ## Unreleased — next minor release
 
+- Bare `on_missing(callback)` registrations now apply across threads, including
+  existing thread pools. The `with` form stays scoped to the current thread or
+  async context; `with on_missing(None)` temporarily mutes that context.
+
 - Arithmetic results retain pinned strict mode and extend the source trace
   with the operator method. Missing operands stay missing in the result,
   with their original failed path, while tolerant numeric defaults stay the same.

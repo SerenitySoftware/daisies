@@ -529,9 +529,18 @@ The observer is a bystander and behaves like one:
 - Anything the callback raises is swallowed rather than surfacing at the call site, so a broken metric can't break a data read.
 - A callback that navigates missing data itself won't call itself back.
 - An explicit `None` is a value the vendor sent, not a field that vanished, so it reports nothing.
-- With no observer registered, a miss costs one context lookup.
+- With no observer registered, a miss checks the current context and process default.
 
-Pass `None` to unregister. The return value works as a context manager if you'd rather scope the registration — handy in tests — and restores whatever was registered before it:
+A bare `daisies.on_missing(callback)` sets the process default, so a callback
+registered at startup also sees misses in worker threads and existing thread
+pools. Pass `None` to unregister the process default. Callbacks can run in
+several threads at once; protect any shared state they update.
+
+The `with` form overrides the default only in the current thread or async
+context and restores the previous observer on exit. Other threads and sibling
+async tasks keep their own observer or the process default. Async child tasks
+and `asyncio.to_thread` inherit the creating context, as usual. Use
+`with daisies.on_missing(None):` to mute the observer in that context:
 
 ```python
 seen = []
