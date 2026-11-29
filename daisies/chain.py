@@ -39,8 +39,19 @@ _STRICT: ContextVar[bool] = ContextVar("daisies_strict", default=False)
 
 # An unset context inherits the process default; None explicitly mutes it.
 _ON_MISSING: ContextVar[Any] = ContextVar("daisies_on_missing", default=_UNSET)
+
+
+class _ObserverRegistration:
+    __slots__ = ("callback", "active", "previous")
+
+    def __init__(self, callback: Callable[[str], Any] | None) -> None:
+        self.callback = callback
+        self.active = True
+        self.previous: _ObserverRegistration | None = None
+
+
 # Each registration has its own identity, even when callbacks are identical.
-_DEFAULT_ON_MISSING: tuple[object, Callable[[str], Any] | None] = (object(), None)
+_DEFAULT_ON_MISSING = _ObserverRegistration(None)
 _OBSERVER_LOCK = Lock()
 
 
@@ -88,7 +99,7 @@ class _MissingObserver:
     def __init__(self, callback: Callable[[str], Any] | None) -> None:
         global _DEFAULT_ON_MISSING
         self._token = None
-        self._registration = (object(), callback)
+        self._registration = _ObserverRegistration(callback)
         with _OBSERVER_LOCK:
             self._previous = _DEFAULT_ON_MISSING
             _DEFAULT_ON_MISSING = self._registration
@@ -96,13 +107,16 @@ class _MissingObserver:
     def _restore_default(self) -> None:
         global _DEFAULT_ON_MISSING
         with _OBSERVER_LOCK:
-            # Do not overwrite a later bare registration from another thread.
-            if _DEFAULT_ON_MISSING is self._registration:
-                _DEFAULT_ON_MISSING = self._previous
+            self._registration.active = False
+            self._registration.previous = self._previous
+            # Skip registrations that became scoped while a later handle was
+            # being created. Never restore one of those as a process default.
+            while not _DEFAULT_ON_MISSING.active:
+                _DEFAULT_ON_MISSING = _DEFAULT_ON_MISSING.previous
 
     def __enter__(self) -> None:
         self._restore_default()
-        self._token = _ON_MISSING.set(self._registration[1])
+        self._token = _ON_MISSING.set(self._registration.callback)
         return None
 
     def __exit__(self, *exc_info: Any) -> None:
@@ -154,7 +168,7 @@ def _notify_missing(path: tuple[str, ...]) -> None:
     """Hand one failed hop to the registered observer, if there is one."""
     callback = _ON_MISSING.get()
     if callback is _UNSET:
-        callback = _DEFAULT_ON_MISSING[1]
+        callback = _DEFAULT_ON_MISSING.callback
     if callback is None:
         return
 

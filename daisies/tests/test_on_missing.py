@@ -201,6 +201,29 @@ class TestRegisteringAndUnregistering(unittest.TestCase):
 
         assert seen == ["first", "second"]
 
+    def test_interleaved_handle_creation_does_not_restore_a_scoped_default(self):
+        global_seen, first_seen, second_seen = [], [], []
+        observer = daisies.on_missing(global_seen.append)
+        try:
+            # Model two threads constructing their with blocks before either
+            # enters. Neither scoped callback may remain the process default.
+            first = daisies.on_missing(first_seen.append)
+            second = daisies.on_missing(second_seen.append)
+            with first:
+                with second:
+                    Chain({}).second.value()
+                    worker = threading.Thread(target=lambda: Chain({}).threaded.value())
+                    worker.start()
+                    worker.join()
+                Chain({}).first.value()
+            Chain({}).global_again.value()
+        finally:
+            observer.__exit__()
+
+        assert global_seen == ["threaded", "global_again"]
+        assert first_seen == ["first"]
+        assert second_seen == ["second"]
+
     def test_async_scopes_override_the_global_without_affecting_sibling_tasks(self):
         global_seen, local_seen = [], []
 
