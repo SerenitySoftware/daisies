@@ -34,7 +34,7 @@ class TestStrictRaisesOnAMissingHop(unittest.TestCase):
         with self.assertRaises(MissingPathError) as caught:
             data.tags[7].value()
 
-        assert str(caught.exception) == "tags[7]: missing"
+        assert str(caught.exception) == "tags[7]: missing (tags is a list)"
 
     def test_the_container_accessors_refuse_to_hand_back_an_empty_stand_in(self):
         data = Chain({"user": {}}, strict=True)
