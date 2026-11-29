@@ -271,8 +271,8 @@ class Chain:
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         if self._view is not None:
             if isinstance(self._view, tuple):
-                wrapped, name = self._view
-                return (lambda: _dict_view(wrapped, name))(*args, **kwargs)
+                source, name = self._view
+                return (lambda: _dict_view(source, name))(*args, **kwargs)
             return self._view(*args, **kwargs)
         self._fail_if_strict()
         if callable(self._wrapped):
@@ -602,7 +602,7 @@ class Chain:
                 # "items". Reach a shadowed proxy via the method call instead.
                 return self._navigate(step, got)
             if name in ("keys", "values", "items"):
-                return self._navigate(step, _MISSING, view=(wrapped, name))
+                return self._navigate(step, _MISSING, view=(self, name))
             return self._navigate(step, _MISSING)
 
         if self._exists and wrapped is not None:
@@ -629,7 +629,7 @@ class Chain:
         # missing node, a None, or a value that has no such attribute answers
         # with an empty list rather than raising.
         if name in ("keys", "values", "items"):
-            return self._navigate(step, lambda: _dict_view(wrapped, name))
+            return self._navigate(step, lambda: _dict_view(self, name))
 
         return self._navigate(step, _MISSING)
 
@@ -653,6 +653,8 @@ class Chain:
         # still compare equal to their raw values, so ``sorted``/``==``/``in``
         # keep working. Check strict mode here rather than in a generator body
         # so even iter(missing) reports the unresolved path immediately.
+        if isdictlike(self._wrapped):
+            return (self._navigate(f"[{key!r}]", key) for key in self._wrapped.keys())
         if isiterable(self._wrapped):
             return (self._navigate(f"[{index}]", item) for index, item in enumerate(self._wrapped))
 
@@ -986,21 +988,24 @@ def _json_safe(
     return result[0]
 
 
-def _dict_view(wrapped: Any, name: str) -> list[Any]:
-    """Return mapping entries or public object fields as a plain ``list``.
+def _dict_view(source: Chain, name: str) -> list[Any]:
+    """Return a plain list with raw keys and Chain-wrapped values.
 
     Null-tolerant: a value that isn't dict-like (a missing ``None`` node, a
     string, a list, a scalar) yields ``[]`` instead of raising, so the
     ``keys()``/``values()``/``items()`` proxies never break a chain.
     """
-    if isdictlike(wrapped):
-        view = getattr(wrapped, name, None)
-        if name == "values" and not callable(view):
-            # values() is optional in the duck read protocol; items() supplies it.
-            return [value for _, value in wrapped.items()]
-        return list(view())
-
-    return list(getattr(_object_fields(wrapped), name)())
+    wrapped = source._wrapped
+    mapping = isdictlike(wrapped)
+    fields = wrapped if mapping else _object_fields(wrapped)
+    if name == "keys":
+        return list(fields.keys())
+    # Use items for values too: it supplies each value's key, including on
+    # duck mappings that omit values(). Object fields follow attribute paths.
+    entries = [(key, source._navigate(f"[{key!r}]" if mapping else f".{key}", value)) for key, value in fields.items()]
+    if name == "values":
+        return [value for _, value in entries]
+    return entries
 
 
 def _render_path(steps: tuple[str, ...]) -> str:

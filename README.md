@@ -407,6 +407,22 @@ print(settings.user.items())   # [("theme", "dark"), ("lang", "en")]
 print(settings.user.missing.keys())  # [] — never raises
 ```
 
+The list contains raw keys and `Chain`-wrapped values. Values still compare equal
+to their raw data, but use `.value()` when you need a raw value to pass elsewhere.
+For a dict keyed by id, both views keep navigation safe inside the loop:
+
+```python
+data = Chain({"users": {"u1": {"address": {"city": "Austin"}}, "u2": {}}})
+for key, user in data.users.items():
+    print(key, user.address.city.value())  # u1 Austin, then u2 None
+for user in data.users.values():
+    print(user.trace())  # users['u1']: resolved, then users['u2']: resolved
+```
+
+Values keep the parent's strict mode and key path. Direct dict iteration still
+yields wrapped keys, with key paths such as `users['u1']` rather than `users[0]`.
+Views of public object fields also wrap values and keep their attribute paths.
+
 A field literally named `keys`/`values`/`items` still wins on attribute access (`data.items[0]` navigates the field); reach the view via the method call on a dict that doesn't have that key. The same holds for a plain object: an order whose `items` attribute holds its line items navigates to those line items.
 
 Without the call, an absent dict key named `keys`, `values`, or `items` is missing data:
