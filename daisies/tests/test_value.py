@@ -1,7 +1,174 @@
 from decimal import Decimal
+import copy
+import pickle
 import unittest
 
-from daisies import Chain
+from daisies import Chain, CoercionError, MissingPathError, on_missing, strict
+
+
+class TestCoercionDiagnostics(unittest.TestCase):
+    def test_failure_explains_the_conversion_without_changing_the_value(self):
+        age = Chain({"user": {"age": "old"}}).user.age
+        seen = []
+        with on_missing(seen.append):
+            assert age.value(int, default=0) == 0
+        assert seen == ["user.age (int)"]
+        assert age.trace() == "user.age: resolved, but int('old') failed"
+        assert age.exists()
+        assert not age.is_missing()
+        assert age.value() == "old"
+        assert age() == "old"
+        assert age.trace() == "user.age: resolved, but int('old') failed"
+
+    def test_strict_failure_is_a_missing_path_error_with_a_distinct_type(self):
+        age = Chain({"user": {"age": "old"}}, strict=True).user.age
+        seen = []
+        with on_missing(seen.append):
+            with self.assertRaises(CoercionError) as caught:
+                age.value(int)
+        assert isinstance(caught.exception, MissingPathError)
+        assert str(caught.exception) == age.trace() == "user.age: resolved, but int('old') failed"
+        assert seen == ["user.age (int)"]
+        assert age.value() == "old"
+
+    def test_ambient_strictness_and_pinned_tolerance(self):
+        with strict():
+            with self.assertRaises(CoercionError):
+                Chain("old").value(int)
+            assert Chain("old", strict=False).value(int) is None
+
+    def test_explicit_defaults_cover_failure_in_strict_mode(self):
+        age = Chain("old", strict=True)
+        with on_missing(lambda path: None):
+            assert age.value(int, default=0) == 0
+            assert age.value(int, default=None) is None
+        assert age.trace() == "<root>: resolved, but int('old') failed"
+
+    def test_success_clears_the_previous_conversion_failure(self):
+        age = Chain("3.5")
+        seen = []
+        with on_missing(seen.append):
+            assert age.value(int) is None
+            assert age.value(float) == 3.5
+        assert age.trace() == "<root>: resolved"
+        assert seen == ["<root> (int)"]
+
+    def test_each_failed_attempt_reports_its_own_conversion(self):
+        age = Chain({"users": [{"age": "old"}]}).users[0].age
+        seen = []
+        with on_missing(seen.append):
+            age.value(int)
+            age.value(float)
+        assert seen == ["users[0].age (int)", "users[0].age (float)"]
+        assert age.trace() == "users[0].age: resolved, but float('old') failed"
+
+    def test_missing_and_null_do_not_attempt_a_conversion(self):
+        data = Chain({"age": None})
+        seen = []
+        with on_missing(seen.append):
+            assert data.age.value(int) is None
+            missing = data.absent
+            assert missing.value(int) is None
+        assert seen == ["absent"]
+        assert data.age.trace() == "age: resolved (None)"
+        assert missing.trace() == "absent: missing"
+        with self.assertRaises(MissingPathError) as caught:
+            Chain({}, strict=True).absent.value(int)
+        assert type(caught.exception) is MissingPathError
+
+    def test_callable_instances_and_lambdas_have_conversion_names(self):
+        class ParseAge:
+            def __call__(self, value):
+                return int(value)
+
+        age = Chain("old")
+        seen = []
+        with on_missing(seen.append):
+            age.value(ParseAge())
+            assert age.trace() == "<root>: resolved, but ParseAge('old') failed"
+            age.value(lambda value: int(value))
+        assert seen == ["<root> (ParseAge)", "<root> (<lambda>)"]
+
+    def test_diagnostics_do_not_raise_on_broken_repr_or_name(self):
+        class OddValue:
+            def __repr__(self):
+                raise RuntimeError("no repr")
+
+        class OddConverter:
+            @property
+            def __name__(self):
+                raise RuntimeError("no name")
+
+            def __call__(self, value):
+                raise ValueError("wrong shape")
+
+        node = Chain(OddValue())
+        assert node.value(OddConverter(), default=0) == 0
+        assert node.trace() == "<root>: resolved, but OddConverter(<unrepresentable>) failed"
+
+    def test_broken_observers_do_not_change_conversion_results(self):
+        def broken(path):
+            raise RuntimeError(path)
+
+        with on_missing(broken):
+            assert Chain("old").value(int, default=0) == 0
+            with self.assertRaises(CoercionError):
+                Chain("old", strict=True).value(int)
+
+    def test_observer_conversion_does_not_reenter(self):
+        seen = []
+
+        def observe(path):
+            seen.append(path)
+            Chain("old").value(int)
+
+        with on_missing(observe):
+            Chain("old").value(int)
+        assert seen == ["<root> (int)"]
+
+    def test_navigation_does_not_inherit_another_nodes_failed_conversion(self):
+        data = Chain({"user": {"age": "old"}})
+        user = data.user
+        assert user.value(int) is None
+        assert user.age.trace() == "user.age: resolved"
+        assert data.user.trace() == "user: resolved"
+
+    def test_nonstring_callable_name_uses_the_class_name(self):
+        class ParseAge:
+            __name__ = None
+
+            def __call__(self, value):
+                raise ValueError("wrong shape")
+
+        age = Chain("old")
+        assert age.value(ParseAge()) is None
+        assert age.trace() == "<root>: resolved, but ParseAge('old') failed"
+
+    def test_all_conversion_failure_families_raise_in_strict_mode(self):
+        for failure in (TypeError, ValueError, ArithmeticError, LookupError, AttributeError):
+
+            def convert(value):
+                raise failure("wrong shape")
+
+            with self.subTest(failure=failure):
+                with self.assertRaises(CoercionError):
+                    Chain("old", strict=True).value(convert)
+
+    def test_observer_can_inspect_the_failed_conversion(self):
+        age = Chain("old")
+        traces = []
+        with on_missing(lambda path: traces.append(age.trace())):
+            age.value(int)
+        assert traces == ["<root>: resolved, but int('old') failed"]
+
+    def test_copy_and_pickle_preserve_diagnostics_and_original_value(self):
+        age = Chain({"user": {"age": "old"}}, strict=True).user.age
+        age.value(int, default=0)
+        for restored in (copy.copy(age), copy.deepcopy(age), pickle.loads(pickle.dumps(age))):
+            assert restored.trace() == "user.age: resolved, but int('old') failed"
+            assert restored.value() == "old"
+            with self.assertRaises(CoercionError):
+                restored.value(int)
 
 
 class TestValueBare(unittest.TestCase):

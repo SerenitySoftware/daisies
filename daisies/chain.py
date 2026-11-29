@@ -47,6 +47,14 @@ class MissingPathError(Exception):
     """
 
 
+class CoercionError(MissingPathError):
+    """Raised in strict mode when a resolved value cannot be converted.
+
+    An explicit ``default`` handles the failure without raising. Catch
+    ``MissingPathError`` for either missing paths or failed conversions.
+    """
+
+
 @contextmanager
 def strict() -> Iterator[None]:
     """Navigate strictly for the duration of the block.
@@ -83,7 +91,7 @@ class _MissingObserver:
 
 
 def on_missing(callback: Callable[[str], Any] | None) -> _MissingObserver:
-    """Call ``callback`` with the path of every hop that fails to resolve.
+    """Call ``callback`` for failed navigation hops and value conversions.
 
     Daisies survives a field the vendor stopped sending by returning ``None``
     — which also means nobody finds out. This is the signal: register once at
@@ -97,6 +105,9 @@ def on_missing(callback: Callable[[str], Any] | None) -> _MissingObserver:
     same path always groups together. Only the *first* failure in a chain fires
     — ``data.user.address.city`` with no ``address`` reports ``user.address``
     once, not three misses for one absent field.
+
+    Each failed ``value(type_)`` attempt reports a separate event with the
+    conversion name, such as ``"user.age (int)"``, even with a default.
 
     Strictly observational: it never changes what navigation returns, anything
     the callback raises is swallowed rather than surfacing at the call site,
@@ -133,13 +144,23 @@ def _notify_missing(path: tuple[str, ...]) -> None:
 
 
 class Chain:
-    __slots__ = ("_wrapped", "_exists", "_path", "_missed_at", "_strict", "_view", "_pending_missing")
+    __slots__ = (
+        "_wrapped",
+        "_exists",
+        "_path",
+        "_missed_at",
+        "_strict",
+        "_view",
+        "_pending_missing",
+        "_coercion_failed",
+    )
 
     _wrapped: Any
     _exists: bool
     _path: tuple[str, ...]
     _missed_at: tuple[str, ...] | None
     _strict: bool | None
+    _coercion_failed: str | None
 
     def __init__(self, obj: Any = None, *, strict: bool | None = None) -> None:
         self._exists = obj is not _MISSING
@@ -154,6 +175,7 @@ class Chain:
         self._strict = strict
         self._view: tuple[Any, str] | None = None
         self._pending_missing = False
+        self._coercion_failed = None
 
     def _use_as_data(self) -> None:
         """Report an ambiguous view name once its node is used as data."""
@@ -211,8 +233,11 @@ class Chain:
         honoured even in strict mode; asking for the bare value in a strict
         region raises :class:`MissingPathError` instead.
 
-        A coercion that fails falls back the same way a missing hop does — see
-        :data:`_COERCION_FAILURES` for what counts as a failure. A ``type_``
+        A coercion that fails records a trace and notifies ``on_missing`` with
+        the path suffixed by its conversion name, e.g. ``user.age (int)``.
+        Without an explicit default, strict mode raises :class:`CoercionError`;
+        otherwise it falls back. See :data:`_COERCION_FAILURES` for what counts
+        as a failure. A ``type_``
         that is not callable at all is a bug in the calling code, not a shape
         the data arrived in, so it raises :class:`TypeError` — even for a
         missing node, and before strict mode gets a say.
@@ -223,7 +248,8 @@ class Chain:
                 f"to supply a default write .value(default={type_!r})"
             )
         self._use_as_data()
-        if default is _UNSET:
+        has_default = default is not _UNSET
+        if not has_default:
             self._fail_if_strict()
             default = None
         wrapped = self._wrapped
@@ -231,9 +257,29 @@ class Chain:
             return default
         if type_ is None:
             return wrapped
+        self._coercion_failed = None
         try:
             return type_(wrapped)
         except _COERCION_FAILURES:
+            # Diagnostics must not introduce a new exception when a caller's
+            # converter metadata or the value's repr cannot be read.
+            try:
+                name = getattr(type_, "__name__", type(type_).__name__)
+                if not isinstance(name, str):
+                    name = type(type_).__name__
+            except Exception:
+                name = type(type_).__name__
+            try:
+                value_repr = repr(wrapped)
+            except Exception:
+                value_repr = "<unrepresentable>"
+            self._coercion_failed = f"{name}({value_repr}) failed"
+            # Notify after recording the failure so observers can inspect it.
+            # A conversion is a distinct event from a missing navigation hop.
+            _notify_missing((_render_path(self._path) + f" ({name})",))
+            strict_here = _STRICT.get() if self._strict is None else self._strict
+            if strict_here and not has_default:
+                raise CoercionError(self.trace()) from None
             return default
 
     def json(self, indent: int | None = None, **kwargs: Any) -> str:
@@ -369,7 +415,9 @@ class Chain:
         A node that resolved reports the path it walked instead, and an
         explicit ``None`` says so, so a key that is present but null stays
         distinguishable from one that was never there. Tracing is pure
-        bookkeeping and never changes what navigation returns.
+        bookkeeping and never changes what navigation returns. On this same
+        node, the last attempted conversion adds its failure until another
+        conversion succeeds; navigation and bare reads leave the value intact.
         """
         path = _render_path(self._path)
         if self._missed_at == self._path:
@@ -380,6 +428,8 @@ class Chain:
             return f"{path}: missing at {_render_path(self._missed_at)}"
         if self._wrapped is None:
             return f"{path}: resolved (None)"
+        if self._coercion_failed is not None:
+            return f"{path}: resolved, but {self._coercion_failed}"
 
         return f"{path}: resolved"
 

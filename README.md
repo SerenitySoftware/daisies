@@ -216,6 +216,21 @@ print(Chain({"amt": "n/a"}).amt.value(Decimal, default=Decimal("0")))  # Decimal
 
 Note that `default` is keyword-only: `.value(default="guest")` works, but a bare positional `.value("guest")` raises `TypeError`, because that slot is for the conversion function and a value you didn't mean to call is a bug worth hearing about.
 
+A failed conversion also notifies `on_missing` with a separate label such as `user.age (int)`.
+Keep the node to inspect that attempt with `.trace()`:
+
+```python
+age = Chain({"user": {"age": "old"}}).user.age
+print(age.value(int, default=0))  # 0
+print(age.trace())  # "user.age: resolved, but int('old') failed"
+print(age.exists())  # True: the original value is still present
+```
+
+This records the last conversion on that node. A later successful conversion clears the failure;
+bare `.value()` and `()` still return the original value. Navigating the path again creates a fresh node.
+Each failed attempt reports an event, even with an explicit default; missing and null values skip conversion.
+Functions use their name in diagnostics, and callable objects use their class name.
+
 This replaces the common `... or "default"` pattern at the end of a chain. Because the default's type pins the return type, your IDE and type checker can infer it correctly when the chain is annotated.
 
 ### Usage: Missing values and `.fallback()`
@@ -497,6 +512,12 @@ data.user.address.city.value()  # MissingPathError: user.address.city: missing a
 ```
 
 Strictness follows the data. Every chain you navigate off a strict one is strict too, all the way down through keys, indexes, loops, and `.pluck()`.
+
+A failed `.value(type_)` conversion without an explicit default raises `CoercionError`
+in strict mode. It subclasses `MissingPathError`, so an existing `except MissingPathError`
+also catches it; catch `CoercionError` first to handle a changed type separately from an absent field.
+Its message matches the node's trace, for example `user.age: resolved, but int('old') failed`.
+An explicit default, including `default=None`, still covers the conversion failure.
 
 #### Telling Daisies you meant it
 An absence you've explicitly handled isn't a mistake, so strict mode leaves it alone. Naming a default — or a fallback — is how you say the field is allowed to be missing:

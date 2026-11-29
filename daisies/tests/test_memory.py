@@ -18,8 +18,8 @@ class TestMemory(unittest.TestCase):
         assert wrapper.b._wrapped is original["b"]
 
     def test_instance_size_is_bounded(self):
-        # __slots__ keeps each Chain wrapper to a small fixed size (88 bytes
-        # on CPython 3.13, including view and deferred-notification state).
+        # __slots__ keeps each Chain wrapper to a small fixed size (96 bytes
+        # on CPython 3.13, including view, deferred-notification and coercion state).
         # Without slots a per-instance __dict__ pushed it
         # past 300 bytes. Allow generous headroom for other interpreters.
         size = sys.getsizeof(Chain(None))

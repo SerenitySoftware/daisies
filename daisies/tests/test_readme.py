@@ -3,7 +3,7 @@ from collections import Counter
 from decimal import Decimal
 
 import daisies
-from daisies import Chain, MissingPathError
+from daisies import Chain, CoercionError, MissingPathError
 
 
 class TestReadmeExamples(unittest.TestCase):
@@ -12,6 +12,19 @@ class TestReadmeExamples(unittest.TestCase):
     If you change README.md examples, change these alongside — they exist
     so the documentation can't silently drift away from the implementation.
     """
+
+    def test_failed_conversion_diagnostics(self):
+        age = Chain({"user": {"age": "old"}}).user.age
+        seen = []
+        with daisies.on_missing(seen.append):
+            assert age.value(int, default=0) == 0
+        assert seen == ["user.age (int)"]
+        assert age.trace() == "user.age: resolved, but int('old') failed"
+        assert age.exists()
+        with daisies.strict():
+            with self.assertRaises(CoercionError) as caught:
+                age.value(int)
+        assert isinstance(caught.exception, MissingPathError)
 
     def test_top_level_demo(self):
         raw = {

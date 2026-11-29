@@ -6,10 +6,32 @@ from types import MappingProxyType
 
 import pytest
 
-from daisies import Chain, MissingPathError, on_missing, strict
+from daisies import Chain, CoercionError, MissingPathError, on_missing, strict
 from daisies.tests.test_mapping_protocol import Duck
 
 NAMES = ["keys", "values", "items"]
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("strict_mode", [False, True, None])
+@pytest.mark.parametrize("has_default", [False, True])
+def test_missing_view_conversion_reports_missing_once(name, strict_mode, has_default):
+    seen = []
+    with strict(), on_missing(seen.append):
+        node = getattr(Chain({"user": {"id": 1}}, strict=strict_mode).user, name)
+        assert seen == []
+        for _ in range(2):
+            if has_default:
+                assert node.value(int, default=7) == 7
+            elif strict_mode is False:
+                assert node.value(int) is None
+            else:
+                with pytest.raises(MissingPathError) as caught:
+                    node.value(int)
+                assert not isinstance(caught.value, CoercionError)
+                assert str(caught.value) == f"user.{name}: missing"
+            assert node.trace() == f"user.{name}: missing"
+            assert seen == [f"user.{name}"]
 
 
 @pytest.mark.parametrize("factory", [dict, UserDict, MappingProxyType, Duck])
