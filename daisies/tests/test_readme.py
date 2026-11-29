@@ -249,8 +249,8 @@ class TestEdgeCases(unittest.TestCase):
         order = Chain(Order())
         assert order.items[0].sku == "A1"
         assert order.id == 41
-        # An object without such an attribute still gets the null-tolerant view.
-        assert Chain(Order()).keys() == []
+        # An object without a keys attribute gets a view of its public fields.
+        assert Chain(Order()).keys() == ["id", "items"]
 
     def test_tuple_indexing(self):
         c = Chain((10, 20, 30))

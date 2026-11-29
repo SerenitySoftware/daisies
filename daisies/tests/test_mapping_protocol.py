@@ -94,8 +94,8 @@ def test_noncallable_protocol_member_leaves_object_ordinary(member, value):
     partial = type("Partial", (Duck,), {member: value})({"hidden": 1})
     assert not isdictlike(partial)
     assert Chain(partial).data.hidden.value() == 1
-    assert Chain(partial).dict() == {}
-    assert Chain(partial).tree().startswith("Partial = ")
+    assert Chain(partial).dict() == {"data": {"hidden": 1}}
+    assert Chain(partial).tree().startswith("Partial\n└─ data: dict\n")
 
 
 @pytest.mark.parametrize("member", ["get", "keys", "items", "__getitem__", "__len__"])
@@ -106,7 +106,7 @@ def test_absent_protocol_member_leaves_object_ordinary(member):
     partial.data = {"hidden": 1}
     assert not isdictlike(partial)
     assert Chain(partial).data.hidden.value() == 1
-    assert Chain(partial).dict() == {}
+    assert Chain(partial).dict() == {"data": {"hidden": 1}}
 
 
 @pytest.mark.parametrize("error", [AttributeError, RuntimeError])
@@ -118,7 +118,7 @@ def test_unreadable_protocol_property_does_not_break_other_fields(member, error)
     partial = type("Partial", (Duck,), {member: property(broken)})({"hidden": 1})
     assert not isdictlike(partial)
     assert Chain(partial).data.hidden.value() == 1
-    assert Chain(partial).dict() == {}
+    assert Chain(partial).dict() == {"data": {"hidden": 1}}
 
 
 def test_data_property_named_items_is_an_ordinary_field():

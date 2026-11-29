@@ -331,6 +331,14 @@ print(data.user.dict())  # {"name": "Alice", "roles": ["admin", "editor"]}
 print(data.user.roles.list())  # ["admin", "editor"]
 ```
 
+`.dict()` also reads public data fields from dataclasses, objects with slots,
+ordinary instances, and Pydantic v2 models. It returns a shallow copy: nested
+objects stay as the same objects that dotted navigation reads. `.pluck()` and
+the `keys()` / `values()` / `items()` views use those same fields. An object's
+own attributes still win over the view names. Private names, callable values,
+and unreadable fields are left out; arbitrary properties and class attributes
+are not enumerated. `.json()` keeps its existing string fallback for objects.
+
 True to the rest of the library, these never raise on missing or mismatched data. A missing value serializes to JSON `null`, and `.dict()` / `.list()` return an empty container when the data isn't the shape you asked for:
 
 ```python
@@ -452,6 +460,10 @@ print(data.tree())
 ```
 
 It returns a string — so you can log it or paste it into a bug report — and never raises. For large payloads, cap the output with `max_depth` and `max_items`. There's also a module-level `daisies.tree(data)` shorthand for when you haven't wrapped your data yet.
+
+Objects with public data fields show their type name and field structure,
+including nested objects and objects inside lists. Iterable models show their
+fields before their iteration shape. The same depth and item limits apply.
 
 Tab completion knows the payload too: in the Python REPL, IPython, or Jupyter, typing `data.user.` and pressing Tab offers the keys of `user` (and an object's attributes) alongside Daisies' own methods. Keys you can't write after a dot, like `"jeffrey-epstein"` or `"class"`, are left out — reach those with square brackets.
 

@@ -6,6 +6,7 @@ from ast import literal_eval
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import fields, is_dataclass
 from difflib import get_close_matches
 from typing import Any, TypeVar, overload
 
@@ -343,14 +344,15 @@ class Chain:
     def dict(self) -> dict[Any, Any]:
         """Return the wrapped value as a plain ``dict``.
 
-        Returns an empty dict when the wrapped value isn't dict-like, keeping
+        Includes public object fields, without copying nested values.
+        Returns an empty dict when the wrapped value has no fields, keeping
         with the library's never-raise philosophy.
         """
         self._fail_if_strict()
         if isdictlike(self._wrapped):
             return dict(self._wrapped)
 
-        return {}
+        return _object_fields(self._wrapped)
 
     def list(self) -> list[Any]:
         """Return the wrapped value as a plain ``list``.
@@ -410,7 +412,7 @@ class Chain:
         skipped silently rather than filled in with ``None``, so a present-but-
         null field stays distinguishable from one that was never sent. In
         keeping with the never-raise philosophy, a missing node or a value that
-        isn't dict-like plucks to an empty dict — in a strict region, plucking
+        has no public fields plucks to an empty dict — in a strict region, plucking
         off a hop that never resolved raises instead. The result stays wrapped,
         so it composes straight into ``.dict()``, ``.json()``, or further
         navigation.
@@ -936,7 +938,7 @@ def _json_safe(
 
 
 def _dict_view(wrapped: Any, name: str) -> list[Any]:
-    """Return a dict's ``keys``/``values``/``items`` as a plain ``list``.
+    """Return mapping entries or public object fields as a plain ``list``.
 
     Null-tolerant: a value that isn't dict-like (a missing ``None`` node, a
     string, a list, a scalar) yields ``[]`` instead of raising, so the
@@ -949,7 +951,7 @@ def _dict_view(wrapped: Any, name: str) -> list[Any]:
             return [value for _, value in wrapped.items()]
         return list(view())
 
-    return []
+    return list(getattr(_object_fields(wrapped), name)())
 
 
 def _render_path(steps: tuple[str, ...]) -> str:
@@ -966,6 +968,44 @@ def _short_repr(value: Any, limit: int = 40) -> str:
     if len(text) > limit:
         text = text[: limit - 1] + "…"
     return text
+
+
+def _object_fields(value: Any) -> dict[str, Any]:
+    """Read declared or stored public data, without running arbitrary properties.
+
+    Pydantic's declared field names work without importing Pydantic. Read each
+    value through getattr, just like navigation, rather than model_dump, which
+    can apply aliases, serializers, and recursive conversion.
+    """
+    if isinstance(value, type):
+        return {}
+    try:
+        names = list(vars(value))
+    except Exception:
+        names = []
+    if is_dataclass(value):
+        names = [field.name for field in fields(value)] + names
+    try:
+        declared = getattr(type(value), "model_fields", None)
+        if isinstance(declared, dict):
+            names = list(declared) + names
+        for cls in type(value).__mro__:
+            slots = vars(cls).get("__slots__", ())
+            names.extend([slots] if isinstance(slots, str) else slots)
+    except Exception:
+        # Broken metadata must not prevent reading ordinary stored fields.
+        pass
+    result = {}
+    for name in dict.fromkeys(names):
+        if not isinstance(name, str) or name.startswith("_"):
+            continue
+        try:
+            item = getattr(value, name)
+        except Exception:
+            continue
+        if not callable(item):
+            result[name] = item
+    return result
 
 
 def _describe_node(value: Any, depth: int, max_depth: int) -> tuple[str, list[tuple[str, Any]] | None]:
@@ -986,13 +1026,19 @@ def _describe_node(value: Any, depth: int, max_depth: int) -> tuple[str, list[tu
         if depth >= max_depth:
             return f"dict {{…}} ({len(value)} keys)", None
         return "dict", [(str(k), v) for k, v in value.items()]
+    object_fields = _object_fields(value)
+    if object_fields:
+        name = type(value).__name__
+        if depth >= max_depth:
+            return f"{name} {{…}} ({len(object_fields)} fields)", None
+        return name, list(object_fields.items())
     if islistlike(value):
         items = list(value)
         count = len(items)
         if count == 0:
             return "list[0]", None
         element_types = {type(item) for item in items}
-        all_scalar = all(not isnestable(item) and item is not None for item in items)
+        all_scalar = all(not isnestable(item) and not _object_fields(item) and item is not None for item in items)
         if all_scalar and len(element_types) == 1:
             type_name = next(iter(element_types)).__name__
             return f"list[{count}] of {type_name} (e.g. {_short_repr(items[0])})", None

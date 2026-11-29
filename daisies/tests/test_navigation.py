@@ -68,10 +68,10 @@ class TestNavigation(unittest.TestCase):
                 self.items = ["widget"]
 
         order = Order()
-        # Not dict-like, so `.dict()` answers with its documented empty dict…
-        assert Chain(order).dict() == {}
-        # …and `.tree()` describes it as the object it is rather than raising.
-        assert Chain(order).tree().startswith("Order = <")
+        # Ordinary objects expose their public stored data fields.
+        assert Chain(order).dict() == {"items": ["widget"]}
+        # Tree inspection shows the same fields navigation can read.
+        assert Chain(order).tree() == "Order\n└─ items: list[1] of str (e.g. 'widget')"
 
     def test_attribute_missing_on_wrapped(self):
         assert Chain("hello").nonexistent() is None
