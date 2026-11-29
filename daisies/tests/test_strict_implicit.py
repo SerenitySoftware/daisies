@@ -59,7 +59,7 @@ def test_inspection_stays_silent(mode):
 @pytest.mark.parametrize("mode", [None, False])
 def test_tolerant_defaults_are_unchanged(mode):
     node = Chain({}, strict=mode).missing
-    assert f"Order {node}" == "Order None"
+    assert f"Order {node}" == "Order "
     assert int(node) == operator.index(node) == 0
     assert float(node) == 0.0
     assert node + 5 == 5
@@ -70,7 +70,7 @@ def test_tolerant_defaults_are_unchanged(mode):
 def test_pinned_tolerant_chains_opt_out_of_implicit_checks():
     node = Chain({}, strict=False).missing
     with strict():
-        assert f"{node}" == "None"
+        assert f"{node}" == ""
         assert int(node) == operator.index(node) == 0
         assert float(node) == 0.0
         assert node + 5 == 5
@@ -95,6 +95,4 @@ def test_resolved_and_explicitly_handled_values_keep_their_behavior(mode):
         assert data.null < 18
         assert data.missing.value(int, default=0) + 5 == 5
         assert int(data.missing.fallback(2)) == 2
-        # Nonempty format specs retain object.__format__'s existing limit.
-        with pytest.raises(TypeError):
-            format(data.n, "04d")
+        assert format(data.n, "04d") == "0006"

@@ -487,7 +487,9 @@ class Chain:
 
     def __format__(self, format_spec: str) -> str:
         self._fail_if_strict()
-        return super().__format__(format_spec)
+        if not self._exists:
+            return ""
+        return format(self._wrapped, format_spec)
 
     def __hash__(self) -> int:
         self._use_as_data()
