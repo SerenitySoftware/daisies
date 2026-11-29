@@ -156,6 +156,20 @@ print(round(data.price, 2))  # 12.35
 print(round(data.missing, 2))  # 0
 ```
 
+Arithmetic results keep the source chain's strict-mode setting and trace path.
+The trace adds the Python operator method, for example
+`(data.order.total * 2).trace()` gives `order.total.__mul__(): resolved`.
+Reflected operations use names such as `__rmul__`; unary operations and rounding
+use `__neg__`, `__pos__`, `__abs__`, and `__round__`.
+With two chains, the left chain supplies the path and mode. If either operand
+is missing, the result stays missing and its trace names the first missing
+operand (left first), while tolerant reads still return the computed default.
+For example, `(data.order.missing + 5).value()` returns `5`, but `.exists()`
+returns `False` and `.trace()` gives
+`order.missing.__add__(): missing at order.missing`.
+Further navigation and `on_missing` keep the operation in the path.
+Explicit `None` remains resolved.
+
 Arithmetic and ordering operators assume that present values have compatible types.
 They do not convert numeric text to numbers: `data.n + 1` and `data.n > 1` raise
 `TypeError` when `n` is `"5"`; `data.n + 1` also raises when `n` is `{}`.
