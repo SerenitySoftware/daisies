@@ -2,6 +2,10 @@
 
 ## Unreleased — next minor release
 
+- Behavior change: `.values()` and `.items()` now return Chain-wrapped values
+  with key paths (keys stay raw); use `.value()` for raw data. Iterating a dict
+  directly now reports key paths such as `users['u1']`.
+
 - Behavior change: a dotted builtin-method name no longer resolves as a field
   unless called. For example, a string's `.title` now reports missing, uses
   defaults and raises on strict unwrap, while `.title()` still calls the method.
