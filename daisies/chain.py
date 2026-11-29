@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json as _json
 import keyword
+from ast import literal_eval
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from difflib import get_close_matches
 from typing import Any, TypeVar, overload
 
 from .sniff import isdictlike, isiterable, islistlike, isnestable
@@ -42,8 +44,8 @@ _ON_MISSING: ContextVar[Callable[[str], Any] | None] = ContextVar("daisies_on_mi
 class MissingPathError(Exception):
     """Raised in strict mode when a value that never resolved is unwrapped.
 
-    The message is the offending chain's :meth:`Chain.trace`, so it names both
-    the path you asked for and the hop that actually failed.
+    The message includes :meth:`Chain.trace` and, when available, a nearby key
+    or the parent type at the first failed hop.
     """
 
 
@@ -153,6 +155,7 @@ class Chain:
         "_view",
         "_pending_missing",
         "_coercion_failed",
+        "_missed_parent",
     )
 
     _wrapped: Any
@@ -170,6 +173,7 @@ class Chain:
         # makes a root — it has walked nowhere and has nothing to explain.
         self._path = ()
         self._missed_at = None
+        self._missed_parent: Any = _UNSET
         # None pins nothing and defers to the ambient ``daisies.strict()``
         # region, if any; True or False pin this chain either way.
         self._strict = strict
@@ -196,7 +200,28 @@ class Chain:
 
         strict_here = _STRICT.get() if self._strict is None else self._strict
         if strict_here:
-            raise MissingPathError(self.trace())
+            raise MissingPathError(self.trace() + self._missing_hint())
+
+    def _missing_hint(self) -> str:
+        """Inspect only when raising; diagnostics must not break safe navigation."""
+        if self._missed_at is None:
+            return ""
+        parent = self._missed_parent
+        if not isdictlike(parent):
+            name = type(parent).__name__
+            article = "an" if name[0].lower() in "aeiou" else "a"
+            return f" ({_render_path(self._missed_at[:-1])} is {article} {name})"
+        try:
+            step = self._missed_at[-1]
+            key = step[1:] if step.startswith(".") else literal_eval(step[1:-1])
+            if isinstance(key, str):
+                matches = get_close_matches(key, (key for key in parent.keys() if isinstance(key, str)), n=1)
+                if matches:
+                    return f" (did you mean {matches[0]!r}?)"
+        except Exception:
+            # Broken keys() or unusual bracket operands add no hint.
+            pass
+        return ""
 
     def __repr__(self) -> str:
         return repr(self._wrapped)
@@ -504,8 +529,10 @@ class Chain:
         chain._view = view
         chain._path = self._path + (step,)
         chain._missed_at = self._missed_at
+        chain._missed_parent = self._missed_parent
         if chain._missed_at is None and obj is _MISSING:
             chain._missed_at = chain._path
+            chain._missed_parent = self._wrapped
             if view is None:
                 _notify_missing(chain._path)
             else:

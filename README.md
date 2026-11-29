@@ -500,15 +500,20 @@ from daisies import Chain, MissingPathError
 data = Chain({"user": {"email": "ada@example.com"}}, strict=True)
 
 print(data.user.email.value())  # "ada@example.com" — resolved, so nothing changes
-print(data.user.emial.value())  # raises MissingPathError: user.emial: missing
+print(data.user.emial.value())  # MissingPathError: user.emial: missing (did you mean 'email'?)
 ```
 
-The error message is the same one-liner `.trace()` gives you, so it names the hop that actually failed, not just the path you asked for:
+The error starts with the `.trace()` line, naming the hop that failed. A close
+string key adds a spelling hint; a parent without mapping keys adds its type.
+Hints inspect the parent only when strict mode raises. `.trace()` stays unchanged:
 
 ```python
 data = Chain({"user": {}}, strict=True)
 
 data.user.address.city.value()  # MissingPathError: user.address.city: missing at user.address
+
+data = Chain({"users": []}, strict=True)
+data.users.name.value()  # MissingPathError: users.name: missing (users is a list)
 ```
 
 Strictness follows the data. Every chain you navigate off a strict one is strict too, all the way down through keys, indexes, loops, and `.pluck()`.

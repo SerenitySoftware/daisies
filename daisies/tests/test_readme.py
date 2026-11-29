@@ -284,7 +284,7 @@ class TestReadmeStrictMode(unittest.TestCase):
         assert data.user.email.value() == "ada@example.com"
         with self.assertRaises(MissingPathError) as caught:
             data.user.emial.value()
-        assert str(caught.exception) == "user.emial: missing"
+        assert str(caught.exception) == "user.emial: missing (did you mean 'email'?)"
 
     def test_the_message_names_the_hop_that_failed(self):
         data = Chain({"user": {}}, strict=True)
