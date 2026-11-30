@@ -2,10 +2,60 @@ import json
 import sys
 import unittest
 from contextlib import suppress
+from datetime import date, datetime, time, timezone
+from decimal import Decimal
+from enum import Enum, IntEnum
 
 import pytest
 
 from daisies import Chain
+
+
+class JsonColor(Enum):
+    RED = "red"
+    DATES = {date(2026, 9, 30)}
+
+
+class JsonNumber(IntEnum):
+    ONE = 1
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (date(2026, 9, 30), "2026-09-30"),
+        (datetime(2026, 9, 30, 12, 5), "2026-09-30T12:05:00"),
+        (datetime(2026, 9, 30, 12, 5, 0, 123, timezone.utc), "2026-09-30T12:05:00.000123+00:00"),
+        (time(12, 5), "12:05:00"),
+        (time(12, 5, tzinfo=timezone.utc), "12:05:00+00:00"),
+        ({"a"}, ["a"]),
+        (frozenset({"a"}), ["a"]),
+        (set(), []),
+        (frozenset(), []),
+        (JsonColor.RED, "red"),
+        (JsonColor.DATES, ["2026-09-30"]),
+        (JsonNumber.ONE, 1),
+        (b"hi", "b'hi'"),
+        (Decimal("1.50"), "1.50"),
+    ],
+)
+def test_json_default_conversions(value, expected):
+    assert json.loads(Chain(value).json()) == expected
+    assert json.loads(Chain({"nested": [value]}).json()) == {"nested": [expected]}
+    # Unsupported keys take the repair path without changing value handling.
+    assert json.loads(Chain({date(2026, 9, 30): value}).json()) == {"2026-09-30": expected}
+
+
+@pytest.mark.parametrize("value", [datetime(2026, 9, 30, 12, 5), time(12, 5), {"a"}, frozenset({"a"}), JsonColor.RED])
+def test_json_caller_default_overrides_conversions(value):
+    assert Chain(value).json(default=lambda obj: "custom") == '"custom"'
+    assert Chain({date(2026, 9, 30): value}).json(default=lambda obj: "custom") == '{"2026-09-30": "custom"}'
+
+
+def test_json_set_conversion_keeps_all_values_without_mutation():
+    tags = {"a", "b", "c"}
+    assert set(json.loads(Chain(tags).json())) == tags
+    assert tags == {"a", "b", "c"}
 
 
 class TestJson(unittest.TestCase):
@@ -43,9 +93,7 @@ class TestJson(unittest.TestCase):
         assert json.loads(data.user.json()) == {"name": "Alice", "tags": ["x", "y"]}
 
     def test_unserializable_value_stringifies(self):
-        # Never-raise all the way to the door: a value json.dumps doesn't know
-        # (datetime, Decimal, set, an arbitrary object) degrades to its string
-        # form instead of raising TypeError.
+        # Values without a specific conversion keep the string fallback.
         from datetime import date
         from decimal import Decimal
 

@@ -373,15 +373,21 @@ print(data.missing.dict())  # {}
 print(data.user.name.list())  # [] — a string isn't list-like
 ```
 
-`.json()` extends that promise to values `json.dumps` doesn't understand — a `datetime`, `Decimal`, or `set` degrades to its string form instead of raising `TypeError`. Pass your own `default=` to override:
+`.json()` converts `date`, `datetime`, and `time` values with `.isoformat()`
+(so datetimes use `T` between the date and time), `set` and `frozenset` values
+to arrays, and `Enum` members to their `.value`. Set order is unspecified.
+Other unsupported values, including `Decimal`, bytes, and arbitrary objects,
+keep their string fallback. Pass your own `default=` to override these conversions:
 
 ```python
-from datetime import date
+from datetime import date, datetime
 
 print(Chain({"when": date(2026, 7, 9)}).json())  # '{"when": "2026-07-09"}'
+print(Chain({"when": datetime(2026, 9, 30, 12, 5)}).json())  # '{"when": "2026-09-30T12:05:00"}'
+print(Chain({"tags": {"a"}}).json())  # '{"tags": ["a"]}'
 ```
 
-That holds on either side of the colon. JSON only allows text keys, so a dictionary keyed by dates, `Decimal`s, UUIDs, or tuples — the sort you get from grouping records in Python rather than from parsing JSON — degrades its keys to the same string form instead of raising:
+Dictionary keys keep their string fallback. JSON only allows text keys, so a dictionary keyed by dates, `Decimal`s, UUIDs, or tuples — the sort you get from grouping records in Python rather than from parsing JSON — converts unsupported keys with `str()` instead of raising:
 
 ```python
 print(Chain({date(2026, 7, 9): 12}).json())  # '{"2026-07-09": 12}'

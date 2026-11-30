@@ -7,7 +7,9 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields, is_dataclass
+from datetime import date, datetime, time
 from difflib import get_close_matches
+from enum import Enum
 from inspect import getattr_static, isbuiltin, ismethoddescriptor
 from threading import Lock
 from typing import Any, TypeVar, overload
@@ -354,16 +356,16 @@ class Chain:
         """Serialize the wrapped value to a JSON string.
 
         Never raises: a missing or ``None`` wrapped value serializes to
-        ``"null"``, and a value :func:`json.dumps` doesn't understand (a
-        ``datetime``, ``Decimal``, ``set``, …) degrades to its string form
-        rather than raising ``TypeError``. Pass your own ``default=`` to
-        override that fallback. A dict *key* of one of those types degrades
-        the same way — see :func:`_json_safe`, which also covers data that
+        ``"null"``. Dates and times use ISO format, sets become arrays, and
+        enums use their values. Other unsupported values use their string
+        form rather than raising ``TypeError``. Pass your own ``default=`` to
+        override these conversions. Unsupported dict keys keep their string
+        fallback — see :func:`_json_safe`, which also covers data that
         refers back to itself. Extra keyword arguments are forwarded to
         :func:`json.dumps`, so ``chain.json(indent=2, sort_keys=True)`` works.
         """
         self._fail_if_strict()
-        kwargs.setdefault("default", str)
+        kwargs.setdefault("default", _json_default)
         try:
             return _json.dumps(self._wrapped, indent=indent, **kwargs)
         except (TypeError, ValueError):
@@ -899,6 +901,17 @@ class Chain:
         return obj
 
 
+def _json_default(value: Any) -> Any:
+    """Convert common Python values, keeping a string fallback for the rest."""
+    if isinstance(value, (date, datetime, time)):
+        return value.isoformat()
+    if isinstance(value, (set, frozenset)):
+        return list(value)
+    if isinstance(value, Enum):
+        return value.value
+    return str(value)
+
+
 def _json_key(key: Any, *, allow_nan: bool = True) -> str:
     """Render a dict key to the exact string :func:`json.dumps` emits for it.
 
@@ -930,9 +943,8 @@ def _json_safe(
     """Rebuild ``value`` into something :func:`json.dumps` will accept.
 
     Only the shapes ``dumps`` rejects outright are rewritten. A dict key that
-    isn't a string, number, bool, or ``None`` becomes its string form — the
-    same degradation ``default=str`` already gives an unserializable *value*,
-    so a ``date`` reads as ``"2026-07-09"`` on either side of the colon. When
+    isn't a string, number, bool, or ``None`` becomes its string form, so a
+    ``date`` reads as ``"2026-07-09"`` on either side of the colon. When
     ``stringify_keys`` is set (for ``sort_keys=True``), every dict key is
     normalized via :func:`_json_key` so mixed key types can be sorted without
     raising ``TypeError``; ``skipkeys=True`` still drops unsupported keys. A
