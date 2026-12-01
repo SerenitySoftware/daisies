@@ -380,6 +380,7 @@ class Chain:
                     stringify_keys=bool(kwargs.get("sort_keys")),
                     skipkeys=bool(kwargs.get("skipkeys")),
                     allow_nan=bool(kwargs.get("allow_nan", True)),
+                    unwrap_defaults=kwargs["default"] is _json_default,
                 ),
                 indent=indent,
                 **kwargs,
@@ -939,6 +940,7 @@ def _json_safe(
     stringify_keys: bool = False,
     skipkeys: bool = False,
     allow_nan: bool = True,
+    unwrap_defaults: bool = False,
 ) -> Any:
     """Rebuild ``value`` into something :func:`json.dumps` will accept.
 
@@ -952,11 +954,17 @@ def _json_safe(
     ``ValueError`` ``dumps`` raises for a circular reference; tracking only the
     current ancestors leaves shared containers intact.
 
-    Everything else is passed straight through, so a caller's own ``default=``
-    still sees exactly the values it would have seen.
+    When ``unwrap_defaults`` is set (the built-in :func:`_json_default` is in
+    use), ``Enum`` members are unwrapped to their ``.value`` and ``set`` /
+    ``frozenset`` containers are traversed as lists so non-JSON keys or cycles
+    inside them are repaired too. Everything else is passed straight through, so
+    a caller's own ``default=`` still sees exactly the values it would have seen.
     """
     # Iterator frames keep the walk off Python's call stack and use space
     # proportional to depth, without copying an ancestor set at every level.
+    container_types: tuple[type[Any], ...] = (
+        (dict, list, tuple, set, frozenset) if unwrap_defaults else (dict, list, tuple)
+    )
     result: list[Any] = []
     stack = [(iter([(None, value)]), result, None)]
     ancestors: set[int] = set()
@@ -973,8 +981,12 @@ def _json_safe(
         if isinstance(output, dict) and skipkeys and not isinstance(key, _JSON_KEY_TYPES):
             continue
 
-        # Only dict/list/tuple, exactly the containers dumps traverses.
-        is_container = isinstance(item, (dict, list, tuple))
+        if unwrap_defaults:
+            while isinstance(item, Enum):
+                item = item.value
+
+        # Only dict/list/tuple (plus set/frozenset when default conversions run).
+        is_container = isinstance(item, container_types)
         if id(item) in ancestors:
             repaired = str(item)
         elif is_container:

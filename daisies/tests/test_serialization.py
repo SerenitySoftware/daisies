@@ -58,6 +58,45 @@ def test_json_set_conversion_keeps_all_values_without_mutation():
     assert tags == {"a", "b", "c"}
 
 
+class JsonPayloadEnum(Enum):
+    DATE_KEYS = {date(2026, 9, 30): datetime(2026, 9, 30, 12, 5)}
+    MIXED_KEYS = {"b": 1, 2: "a"}
+
+
+class JsonOuterEnum(Enum):
+    INNER = JsonPayloadEnum.DATE_KEYS
+
+
+def test_json_enum_with_non_json_keys_repairs():
+    expected = {"2026-09-30": "2026-09-30T12:05:00"}
+    assert json.loads(Chain(JsonPayloadEnum.DATE_KEYS).json()) == expected
+    assert json.loads(Chain({"nested": [JsonPayloadEnum.DATE_KEYS]}).json()) == {"nested": [expected]}
+    assert json.loads(Chain(JsonOuterEnum.INNER).json()) == expected
+    assert json.loads(Chain({JsonPayloadEnum.DATE_KEYS}).json()) == [expected]
+    assert json.loads(Chain(frozenset({JsonPayloadEnum.DATE_KEYS})).json()) == [expected]
+
+
+def test_json_enum_with_mixed_keys_sort_keys():
+    assert Chain(JsonPayloadEnum.MIXED_KEYS).json(sort_keys=True) == '{"2": "a", "b": 1}'
+
+
+def test_json_enum_with_circular_value():
+    node: dict[str, object] = {"name": "root"}
+    node["self"] = node
+
+    class CyclicEnum(Enum):
+        CYCLE = node
+
+    result = json.loads(Chain(CyclicEnum.CYCLE).json())
+    assert result["name"] == "root"
+    assert result["self"].startswith("{'name': 'root'")
+
+
+def test_json_caller_default_still_sees_enum_with_date_keys_on_repair_path():
+    result = Chain({date(2026, 9, 30): JsonPayloadEnum.DATE_KEYS}).json(default=lambda obj: "custom")
+    assert result == '{"2026-09-30": "custom"}'
+
+
 class TestJson(unittest.TestCase):
     """`.json()` serializes the wrapped value to a JSON string."""
 
