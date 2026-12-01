@@ -378,6 +378,127 @@ class TestValueWithCoercionAndDefault(unittest.TestCase):
         assert data.user.missing.value(default="n/a") == "n/a"
 
 
+class TestValueBoolCoercion(unittest.TestCase):
+    """`.value(bool)` parses stringly-typed booleans instead of calling `bool(str)`."""
+
+    def test_truthy_strings_coerce_to_true(self):
+        for raw in ("true", "True", "TRUE", "1", "yes", "Yes", "YES", "on", "On", "ON", " true ", "\tYES\n", " 1 "):
+            with self.subTest(raw=raw):
+                assert Chain(raw).value(bool) is True
+                assert Chain(raw).value(bool, default=False) is True
+
+    def test_falsy_strings_coerce_to_false(self):
+        for raw in (
+            "false",
+            "False",
+            "FALSE",
+            "0",
+            "no",
+            "No",
+            "NO",
+            "off",
+            "Off",
+            "OFF",
+            "",
+            " false ",
+            "\nOff\t",
+            " 0 ",
+            "   ",
+        ):
+            with self.subTest(raw=raw):
+                assert Chain(raw).value(bool) is False
+                assert Chain(raw).value(bool, default=True) is False
+
+    def test_unrecognized_strings_fall_back_as_coercion_failures(self):
+        for raw in ("maybe", "invalid", "2", "-1", "t", "f", "y", "n", "none", "null"):
+            with self.subTest(raw=raw):
+                assert Chain(raw).value(bool) is None
+                assert Chain(raw).value(bool, default=False) is False
+                assert Chain(raw).value(bool, default=True) is True
+
+    def test_unrecognized_string_reports_diagnostics_and_notifies_observer(self):
+        flag = Chain({"pagination": {"has_more": "maybe"}}).pagination.has_more
+        seen = []
+        with on_missing(seen.append):
+            assert flag.value(bool, default=False) is False
+        assert seen == ["pagination.has_more (bool)"]
+        assert flag.trace() == "pagination.has_more: resolved, but bool('maybe') failed"
+        assert flag.exists()
+        assert not flag.is_missing()
+        assert flag.value() == "maybe"
+        assert flag.value(str) == "maybe"
+        assert flag.trace() == "pagination.has_more: resolved"
+
+    def test_strict_mode_with_string_booleans(self):
+        assert Chain({"flag": "true"}, strict=True).flag.value(bool) is True
+        assert Chain({"flag": "false"}, strict=True).flag.value(bool) is False
+        assert Chain({"flag": ""}, strict=True).flag.value(bool) is False
+
+        flag = Chain({"pagination": {"has_more": "maybe"}}, strict=True).pagination.has_more
+        seen = []
+        with on_missing(seen.append):
+            with self.assertRaises(CoercionError) as caught:
+                flag.value(bool)
+        assert isinstance(caught.exception, MissingPathError)
+        assert str(caught.exception) == "pagination.has_more: resolved, but bool('maybe') failed"
+        assert seen == ["pagination.has_more (bool)"]
+
+        assert flag.value(bool, default=False) is False
+        assert flag.value(bool, default=None) is None
+
+        with strict():
+            with self.assertRaises(CoercionError):
+                Chain("maybe").value(bool)
+            assert Chain("maybe", strict=False).value(bool) is None
+
+    def test_missing_and_none_skip_bool_conversion(self):
+        data = Chain({"has_more": None})
+        seen = []
+        with on_missing(seen.append):
+            assert data.has_more.value(bool, default=False) is False
+            assert data.missing.value(bool, default=False) is False
+        assert seen == ["missing"]
+        assert data.has_more.trace() == "has_more: resolved (None)"
+        with self.assertRaises(MissingPathError) as caught:
+            Chain({}, strict=True).missing.value(bool)
+        assert type(caught.exception) is MissingPathError
+
+    def test_non_strings_keep_python_bool_rules(self):
+        for raw, expected in (
+            (True, True),
+            (False, False),
+            (1, True),
+            (0, False),
+            (2, True),
+            (-1, True),
+            (0.0, False),
+            (0.5, True),
+            ([], False),
+            ([0], True),
+            ({}, False),
+            ({"a": 1}, True),
+            (b"", False),
+            (b"false", True),
+        ):
+            with self.subTest(raw=raw):
+                assert Chain(raw).value(bool) is expected
+
+    def test_custom_callable_wrapping_bool_is_untouched(self):
+        assert Chain("false").value(lambda v: bool(v)) is True
+
+    def test_string_subclass_and_cookbook_pagination_shape(self):
+        class Tag(str):
+            pass
+
+        assert Chain(Tag("false")).value(bool, default=True) is False
+        assert Chain(Tag("yes")).value(bool, default=False) is True
+
+        page = Chain({"pagination": {"has_more": "false"}})
+        assert page.pagination.has_more.value(bool, default=False) is False
+        next_page = Chain({"pagination": {"has_more": "true"}})
+        assert next_page.pagination.has_more.value(bool, default=False) is True
+
+
 class TestValueDoesNotShadowDictAccess(unittest.TestCase):
     """The new `.value` method takes precedence over a dict's "value" key.
 

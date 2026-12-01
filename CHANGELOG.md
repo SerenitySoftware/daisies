@@ -2,6 +2,12 @@
 
 ## Unreleased — next minor release
 
+- Behavior change: `.value(bool)` on a string now parses `"true"`, `"1"`,
+  `"yes"`, and `"on"` as `True` and `"false"`, `"0"`, `"no"`, `"off"`, and
+  `""` as `False` (case-insensitively, ignoring surrounding whitespace),
+  treating any other text as a coercion failure instead of returning `True`.
+  Non-strings keep Python's `bool()` behavior.
+
 - Behavior change: a wrapped string now iterates as empty instead of yielding
   its characters, matching `.list()`; use `.value()` to iterate the characters.
 

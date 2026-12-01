@@ -293,6 +293,8 @@ print(Chain({"amt": "n/a"}).amt.value(Decimal, default=Decimal("0")))  # Decimal
 
 "Never raises" here means whatever the sender put in the field: text where you expected a number, a number too big to fit, a dict where you expected a date. You get your default back instead of an exception. The one thing it won't hide is a bug in your own conversion function — if that breaks, you'll hear about it.
 
+`.value(bool)` also handles stringly-typed booleans: `"true"`, `"1"`, `"yes"`, and `"on"` coerce to `True`, while `"false"`, `"0"`, `"no"`, `"off"`, and `""` coerce to `False` (case-insensitively, ignoring surrounding whitespace). Any other text counts as a conversion failure and falls back to `default` (or raises `CoercionError` in strict mode without a default). Non-string values keep Python's `bool()` rules.
+
 Note that `default` is keyword-only: `.value(default="guest")` works, but a bare positional `.value("guest")` raises `TypeError`, because that slot is for the conversion function and a value you didn't mean to call is a bug worth hearing about.
 
 A failed conversion also notifies `on_missing` with a separate label such as `user.age (int)`.

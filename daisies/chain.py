@@ -30,6 +30,21 @@ _UNSET = object()
 # turning into the default.
 _COERCION_FAILURES = (TypeError, ValueError, ArithmeticError, LookupError, AttributeError)
 
+# String tokens recognized by Chain.value(bool) after stripping whitespace and
+# lowercasing. Any other string is treated as a coercion failure instead of
+# silently returning True via Python's bool("false").
+_BOOL_STRINGS: dict[str, bool] = {
+    "true": True,
+    "1": True,
+    "yes": True,
+    "on": True,
+    "false": False,
+    "0": False,
+    "no": False,
+    "off": False,
+    "": False,
+}
+
 # The only key types json.dumps will take. Anything else raises TypeError, and
 # its `default=` hook is never consulted for keys — see _json_safe.
 _JSON_KEY_TYPES = (str, int, float, bool, type(None))
@@ -305,7 +320,11 @@ class Chain:
         the path suffixed by its conversion name, e.g. ``user.age (int)``.
         Without an explicit default, strict mode raises :class:`CoercionError`;
         otherwise it falls back. See :data:`_COERCION_FAILURES` for what counts
-        as a failure. A ``type_``
+        as a failure. Strings passed to ``value(bool)`` are matched
+        case-insensitively (ignoring surrounding whitespace) against
+        ``true``/``1``/``yes``/``on`` and ``false``/``0``/``no``/``off``/``""``;
+        any other text counts as a coercion failure, while non-strings keep
+        Python's ``bool()``. A ``type_``
         that is not callable at all is a bug in the calling code, not a shape
         the data arrived in, so it raises :class:`TypeError` — even for a
         missing node, and before strict mode gets a say.
@@ -327,6 +346,8 @@ class Chain:
             return wrapped
         self._coercion_failed = None
         try:
+            if type_ is bool and isinstance(wrapped, str):
+                return _BOOL_STRINGS[wrapped.strip().lower()]
             return type_(wrapped)
         except _COERCION_FAILURES:
             # Diagnostics must not introduce a new exception when a caller's
