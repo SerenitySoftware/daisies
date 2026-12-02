@@ -2,6 +2,9 @@
 
 ## Unreleased — next minor release
 
+- Document that wrapped-value method calls return raw results and end safe
+  navigation, with examples for rewrapping and explicit defaults.
+
 - Behavior change: `.value(bool)` on a string now parses `"true"`, `"1"`,
   `"yes"`, and `"on"` as `True` and `"false"`, `"0"`, `"no"`, `"off"`, and
   `""` as `False` (case-insensitively, ignoring surrounding whitespace),

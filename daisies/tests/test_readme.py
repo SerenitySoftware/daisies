@@ -49,6 +49,22 @@ class TestReadmeExamples(unittest.TestCase):
         assert data.name.upper() == "JOHN DOE"
         assert data.age + 10 == 40
 
+    def test_method_calls_end_safe_navigation(self):
+        data = Chain({"user": {"name": " Ada "}})
+        assert type(data.user.name.strip()) is str
+        assert data.user.name.strip() == "Ada"
+        assert data.user.nickname.strip() is None
+        with self.assertRaises(AttributeError):
+            data.user.nickname.strip().lower()
+        with self.assertRaises(IndexError):
+            data.user.name.strip().split(" ")[1]
+
+        assert Chain(data.user.nickname.strip()).lower() is None
+        assert Chain(data.user.name.strip().split(" "))[1].value() is None
+        assert data.user.nickname.value(default="").strip().lower() == ""
+        with self.assertRaises(MissingPathError):
+            Chain({}, strict=True).nickname.strip()
+
     def test_arithmetic(self):
         data = Chain({"price": 100, "quantity": 5})
         assert data.price * data.quantity == 500

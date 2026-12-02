@@ -709,6 +709,33 @@ print(data.is_active() is True)  # True :)
 print(data.missing.key() is None)  # True :)
 ```
 
+#### Method calls end safe navigation
+Calling a method on a wrapped value returns its raw result, so safe navigation
+stops at the first method call. In tolerant mode, a call on a missing node still
+returns `None`; in strict mode, it raises `MissingPathError`.
+
+```python
+data = Chain({"user": {"name": " Ada "}})
+print(data.user.name.strip())                 # "Ada" (a raw str)
+print(data.user.nickname.strip() is None)     # True
+# data.user.nickname.strip().lower()          # raises AttributeError on None
+# data.user.name.strip().split(" ")[1]        # raises IndexError on the raw list
+```
+
+Use one wrapped-value method call at a time, then wrap its result in `Chain`
+before more safe navigation. Or unwrap with `.value(default=...)` before using
+ordinary Python methods, and handle their results as ordinary Python values:
+
+```python
+print(Chain(data.user.nickname.strip()).lower() is None)  # True
+print(Chain(data.user.name.strip().split(" "))[1].value())  # None
+print(data.user.nickname.value(default="").strip().lower())  # ""
+```
+
+Rewrapping starts a new chain with a new trace path; pass `strict=True` if the
+new chain should enforce strict mode outside a `daisies.strict()` context.
+Chain helpers such as `.fallback()` follow their own documented return rules.
+
 ### Usage: Navigating reserved words and invalid keys
 Certain names are reserved in Python, so if your data contains keys that are reserved words or against the Python grammar,
 you can still access them by using the square bracket notation. In fact, you never have to use the dot notation if you hate it! Either way Daisies will make sure it's safe navigation.
