@@ -289,9 +289,13 @@ print(data.user.missing.value(int, default=0))  # 0
 # Coercion failures fall back too — never raises
 print(data.user.role.value(int, default=-1))  # -1
 print(Chain({"amt": "n/a"}).amt.value(Decimal, default=Decimal("0")))  # Decimal('0')
+print(Chain({"name": {"first": "Ada"}}).name.value(str, default=""))  # ""
+print(Chain({"tags": "urgent"}).tags.value(list, default=[]))  # []
 ```
 
 "Never raises" here means whatever the sender put in the field: text where you expected a number, a number too big to fit, a dict where you expected a date. You get your default back instead of an exception. The one thing it won't hide is a bug in your own conversion function — if that breaks, you'll hear about it.
+
+Built-in `str`, `list`, `tuple`, `set`, `frozenset`, and `dict` coercions also reject mismatched container kinds instead of silently returning a Python repr, individual characters, or mapping keys: `str` rejects containers and byte sequences (`bytes`, `bytearray`, `memoryview`), sequence/set types require a non-byte list-like iterable, and `dict` requires a mapping. Each falls back to `default` (or raises `CoercionError` in strict mode without a default) and reports to `on_missing` like any other failed coercion.
 
 `.value(bool)` also handles stringly-typed booleans: `"true"`, `"1"`, `"yes"`, and `"on"` coerce to `True`, while `"false"`, `"0"`, `"no"`, `"off"`, and `""` coerce to `False` (case-insensitively, ignoring surrounding whitespace). Any other text counts as a conversion failure and falls back to `default` (or raises `CoercionError` in strict mode without a default). Non-string values keep Python's `bool()` rules.
 

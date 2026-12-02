@@ -45,6 +45,23 @@ _BOOL_STRINGS: dict[str, bool] = {
     "": False,
 }
 
+# Container and string coercions that would otherwise silently "succeed" on the
+# wrong shape (e.g. str({...}) -> Python repr, list("urgent") -> characters,
+# list({...}) -> keys, dict([("a", 1)]) -> mapping from a list).
+_SEQUENCE_COERCIONS = (list, tuple, set, frozenset)
+_BYTE_TYPES = (bytes, bytearray, memoryview)
+
+
+def _matches_coercion_kind(type_: Callable[[Any], Any], wrapped: Any) -> bool:
+    if type_ is str:
+        return not isnestable(wrapped) and not isinstance(wrapped, _BYTE_TYPES)
+    if any(type_ is candidate for candidate in _SEQUENCE_COERCIONS):
+        return islistlike(wrapped) and not isinstance(wrapped, _BYTE_TYPES)
+    if type_ is dict:
+        return isdictlike(wrapped)
+    return True
+
+
 # The only key types json.dumps will take. Anything else raises TypeError, and
 # its `default=` hook is never consulted for keys — see _json_safe.
 _JSON_KEY_TYPES = (str, int, float, bool, type(None))
@@ -320,7 +337,10 @@ class Chain:
         the path suffixed by its conversion name, e.g. ``user.age (int)``.
         Without an explicit default, strict mode raises :class:`CoercionError`;
         otherwise it falls back. See :data:`_COERCION_FAILURES` for what counts
-        as a failure. Strings passed to ``value(bool)`` are matched
+        as a failure. Built-in ``str``, ``list``, ``tuple``, ``set``,
+        ``frozenset``, and ``dict`` coercions also reject mismatched container
+        kinds rather than returning a Python repr, string characters, or
+        mapping keys. Strings passed to ``value(bool)`` are matched
         case-insensitively (ignoring surrounding whitespace) against
         ``true``/``1``/``yes``/``on`` and ``false``/``0``/``no``/``off``/``""``;
         any other text counts as a coercion failure, while non-strings keep
@@ -348,6 +368,8 @@ class Chain:
         try:
             if type_ is bool and isinstance(wrapped, str):
                 return _BOOL_STRINGS[wrapped.strip().lower()]
+            if not _matches_coercion_kind(type_, wrapped):
+                raise TypeError
             return type_(wrapped)
         except _COERCION_FAILURES:
             # Diagnostics must not introduce a new exception when a caller's
