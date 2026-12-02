@@ -30,6 +30,21 @@ _UNSET = object()
 # turning into the default.
 _COERCION_FAILURES = (TypeError, ValueError, ArithmeticError, LookupError, AttributeError)
 
+# String tokens recognized by Chain.value(bool) after stripping whitespace and
+# lowercasing. Any other string is treated as a coercion failure instead of
+# silently returning True via Python's bool("false").
+_BOOL_STRINGS: dict[str, bool] = {
+    "true": True,
+    "1": True,
+    "yes": True,
+    "on": True,
+    "false": False,
+    "0": False,
+    "no": False,
+    "off": False,
+    "": False,
+}
+
 # Container and string coercions that would otherwise silently "succeed" on the
 # wrong shape (e.g. str({...}) -> Python repr, list("urgent") -> characters,
 # list({...}) -> keys, dict([("a", 1)]) -> mapping from a list).
@@ -325,7 +340,11 @@ class Chain:
         as a failure. Built-in ``str``, ``list``, ``tuple``, ``set``,
         ``frozenset``, and ``dict`` coercions also reject mismatched container
         kinds rather than returning a Python repr, string characters, or
-        mapping keys. A ``type_``
+        mapping keys. Strings passed to ``value(bool)`` are matched
+        case-insensitively (ignoring surrounding whitespace) against
+        ``true``/``1``/``yes``/``on`` and ``false``/``0``/``no``/``off``/``""``;
+        any other text counts as a coercion failure, while non-strings keep
+        Python's ``bool()``. A ``type_``
         that is not callable at all is a bug in the calling code, not a shape
         the data arrived in, so it raises :class:`TypeError` — even for a
         missing node, and before strict mode gets a say.
@@ -347,6 +366,8 @@ class Chain:
             return wrapped
         self._coercion_failed = None
         try:
+            if type_ is bool and isinstance(wrapped, str):
+                return _BOOL_STRINGS[wrapped.strip().lower()]
             if not _matches_coercion_kind(type_, wrapped):
                 raise TypeError
             return type_(wrapped)

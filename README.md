@@ -297,6 +297,8 @@ print(Chain({"tags": "urgent"}).tags.value(list, default=[]))  # []
 
 Built-in `str`, `list`, `tuple`, `set`, `frozenset`, and `dict` coercions also reject mismatched container kinds instead of silently returning a Python repr, individual characters, or mapping keys: `str` rejects containers and byte sequences (`bytes`, `bytearray`, `memoryview`), sequence/set types require a non-byte list-like iterable, and `dict` requires a mapping. Each falls back to `default` (or raises `CoercionError` in strict mode without a default) and reports to `on_missing` like any other failed coercion.
 
+`.value(bool)` also handles stringly-typed booleans: `"true"`, `"1"`, `"yes"`, and `"on"` coerce to `True`, while `"false"`, `"0"`, `"no"`, `"off"`, and `""` coerce to `False` (case-insensitively, ignoring surrounding whitespace). Any other text counts as a conversion failure and falls back to `default` (or raises `CoercionError` in strict mode without a default). Non-string values keep Python's `bool()` rules.
+
 Note that `default` is keyword-only: `.value(default="guest")` works, but a bare positional `.value("guest")` raises `TypeError`, because that slot is for the conversion function and a value you didn't mean to call is a bug worth hearing about.
 
 A failed conversion also notifies `on_missing` with a separate label such as `user.age (int)`.

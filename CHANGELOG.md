@@ -5,6 +5,12 @@
 - Document that wrapped-value method calls return raw results and end safe
   navigation, with examples for rewrapping and explicit defaults.
 
+- Behavior change: `.value(bool)` on a string now parses `"true"`, `"1"`,
+  `"yes"`, and `"on"` as `True` and `"false"`, `"0"`, `"no"`, `"off"`, and
+  `""` as `False` (case-insensitively, ignoring surrounding whitespace),
+  treating any other text as a coercion failure instead of returning `True`.
+  Non-strings keep Python's `bool()` behavior.
+
 - Behavior change: `.value(str)`, `.value(list)`/`.value(tuple)`/`.value(set)`/`.value(frozenset)`,
   and `.value(dict)` now treat mismatched container kinds as coercion failures instead
   of returning a Python repr, string characters, or mapping keys. They fall back to
