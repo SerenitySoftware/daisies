@@ -2,6 +2,9 @@
 
 ## Unreleased — next minor release
 
+- Document that wrapped-value method calls return raw results and end safe
+  navigation, with examples for rewrapping and explicit defaults.
+
 - Behavior change: a wrapped string now iterates as empty instead of yielding
   its characters, matching `.list()`; use `.value()` to iterate the characters.
 
