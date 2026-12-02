@@ -1,4 +1,6 @@
+from collections import UserDict
 from decimal import Decimal
+from types import MappingProxyType
 import copy
 import pickle
 import unittest
@@ -376,6 +378,193 @@ class TestValueWithCoercionAndDefault(unittest.TestCase):
         assert data.user.role.value(default="guest") == "guest"
         assert data.user.age.value(int, default=0) == 30
         assert data.user.missing.value(default="n/a") == "n/a"
+
+
+class TestValueContainerKindCoercion(unittest.TestCase):
+    """`.value(str)`, sequence types, and `.value(dict)` reject mismatched container kinds."""
+
+    class DuckMapping:
+        def __init__(self, data):
+            self._data = data
+
+        def get(self, key, default=None):
+            return self._data.get(key, default)
+
+        def keys(self):
+            return self._data.keys()
+
+        def items(self):
+            return self._data.items()
+
+        def __getitem__(self, key):
+            return self._data[key]
+
+        def __len__(self):
+            return len(self._data)
+
+    class ListLikeIterable:
+        def __init__(self, items):
+            self.items = items
+
+        def __iter__(self):
+            return iter(self.items)
+
+    def test_str_rejects_containers_and_bytes(self):
+        cases = [
+            {"first": "Ada", "last": "Lovelace"},
+            UserDict({"first": "Ada"}),
+            MappingProxyType({"first": "Ada"}),
+            self.DuckMapping({"first": "Ada"}),
+            ["1 Main St", "Austin"],
+            ("1 Main St", "Austin"),
+            {"a", "b"},
+            frozenset({"a"}),
+            range(3),
+            self.ListLikeIterable(["a", "b"]),
+            b"hi",
+            bytearray(b"hi"),
+            memoryview(b"hi"),
+        ]
+        for value in cases:
+            with self.subTest(value=value):
+                node = Chain({"field": value}).field
+                seen = []
+                with on_missing(seen.append):
+                    assert node.value(str, default="") == ""
+                    assert node.value(str) is None
+                assert seen == ["field (str)", "field (str)"]
+                assert node.trace() == f"field: resolved, but str({value!r}) failed"
+                assert node.exists()
+                assert not node.is_missing()
+                assert node.value() == value
+
+    def test_str_allows_strings_and_scalars(self):
+        class NamedStr(str):
+            pass
+
+        class Scalar:
+            def __str__(self):
+                return "scalar-text"
+
+        assert Chain("Ada").value(str) == "Ada"
+        assert Chain("").value(str, default="fallback") == ""
+        assert Chain(NamedStr("Ada")).value(str) == "Ada"
+        assert Chain(42).value(str) == "42"
+        assert Chain(3.14).value(str) == "3.14"
+        assert Chain(True).value(str) == "True"
+        assert Chain(Decimal("1.5")).value(str) == "1.5"
+        assert Chain(Scalar()).value(str) == "scalar-text"
+
+    def test_sequence_coercions_reject_strings_bytes_mappings_and_scalars(self):
+        rejected = [
+            "urgent",
+            "",
+            b"hi",
+            bytearray(b"hi"),
+            memoryview(b"hi"),
+            {"a": 1, "b": 2},
+            {},
+            UserDict({"a": 1}),
+            MappingProxyType({"a": 1}),
+            self.DuckMapping({"a": 1}),
+            42,
+            True,
+        ]
+        for target in (list, tuple, set, frozenset):
+            sentinel = target(["fallback"])
+            for value in rejected:
+                with self.subTest(target=target.__name__, value=value):
+                    node = Chain({"tags": value}).tags
+                    seen = []
+                    with on_missing(seen.append):
+                        assert node.value(target, default=sentinel) == sentinel
+                        assert node.value(target) is None
+                    assert seen == [f"tags ({target.__name__})", f"tags ({target.__name__})"]
+                    assert node.trace() == f"tags: resolved, but {target.__name__}({value!r}) failed"
+
+    def test_sequence_coercions_allow_listlike_iterables(self):
+        sources = [
+            ["a", "b"],
+            ("a", "b"),
+            {"a", "b"},
+            frozenset({"a", "b"}),
+            self.ListLikeIterable(["a", "b"]),
+        ]
+        for target in (list, tuple, set, frozenset):
+            for source in sources:
+                with self.subTest(target=target.__name__, source=type(source).__name__):
+                    result = Chain({"tags": source}).tags.value(target, default=target())
+                    assert isinstance(result, target)
+                    assert set(result) == {"a", "b"}
+
+        assert Chain(range(3)).value(list) == [0, 1, 2]
+        assert Chain(iter([1, 2])).value(tuple) == (1, 2)
+        assert Chain([]).value(list, default=["x"]) == []
+        # Unhashable items inside a list still fail set/frozenset cleanly.
+        assert Chain([{"a": 1}]).value(set, default=set()) == set()
+        assert Chain([{"a": 1}]).value(frozenset, default=frozenset()) == frozenset()
+
+    def test_dict_rejects_non_mappings(self):
+        rejected = [
+            [("a", 1)],
+            ["ab", "cd"],
+            [],
+            (("a", 1),),
+            {"a", "b"},
+            frozenset({"a"}),
+            "ab",
+            "",
+            b"hi",
+            bytearray(b"hi"),
+            memoryview(b"hi"),
+            42,
+            object(),
+        ]
+        for value in rejected:
+            with self.subTest(value=value):
+                node = Chain({"meta": value}).meta
+                seen = []
+                with on_missing(seen.append):
+                    assert node.value(dict, default={"fallback": True}) == {"fallback": True}
+                    assert node.value(dict) is None
+                assert seen == ["meta (dict)", "meta (dict)"]
+                assert node.trace() == f"meta: resolved, but dict({value!r}) failed"
+
+    def test_dict_allows_mappings_and_duck_mappings(self):
+        assert Chain({"a": 1}).value(dict) == {"a": 1}
+        assert Chain({}).value(dict, default={"x": 1}) == {}
+        assert Chain(UserDict({"a": 1})).value(dict) == {"a": 1}
+        assert Chain(MappingProxyType({"a": 1})).value(dict) == {"a": 1}
+        assert Chain(self.DuckMapping({"a": 1})).value(dict) == {"a": 1}
+
+    def test_strict_mode_and_recovery_match_other_coercion_failures(self):
+        name = Chain({"name": {"first": "Ada"}}, strict=True).name
+        with self.assertRaises(CoercionError) as caught:
+            name.value(str)
+        assert str(caught.exception) == "name: resolved, but str({'first': 'Ada'}) failed"
+        assert name.value(str, default="") == ""
+        assert name.value(dict) == {"first": "Ada"}
+        assert name.trace() == "name: resolved"
+
+        with strict():
+            with self.assertRaises(CoercionError):
+                Chain({"tags": "urgent"}).tags.value(list)
+            with self.assertRaises(CoercionError):
+                Chain({"tags": {"a": 1}}).tags.value(set)
+            with self.assertRaises(CoercionError):
+                Chain({"meta": [("a", 1)]}).meta.value(dict)
+            assert Chain({"tags": "urgent"}).tags.value(list, default=[]) == []
+
+    def test_other_callables_are_untouched_and_identity_checked(self):
+        class WeirdEqCallable:
+            def __eq__(self, other):
+                raise AssertionError("__eq__ should not be consulted")
+
+            def __call__(self, value):
+                return f"ok:{value}"
+
+        assert Chain({"a": 1}).value(WeirdEqCallable()) == "ok:{'a': 1}"
+        assert Chain("hello").value(str.upper) == "HELLO"
 
 
 class TestValueDoesNotShadowDictAccess(unittest.TestCase):

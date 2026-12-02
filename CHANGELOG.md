@@ -2,6 +2,12 @@
 
 ## Unreleased — next minor release
 
+- Behavior change: `.value(str)`, `.value(list)`/`.value(tuple)`/`.value(set)`/`.value(frozenset)`,
+  and `.value(dict)` now treat mismatched container kinds as coercion failures instead
+  of returning a Python repr, string characters, or mapping keys. They fall back to
+  `default` (or raise `CoercionError` in strict mode without a default) and report
+  to `on_missing` and `.trace()`.
+
 - Behavior change: a wrapped string now iterates as empty instead of yielding
   its characters, matching `.list()`; use `.value()` to iterate the characters.
 
