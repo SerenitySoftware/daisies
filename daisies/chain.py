@@ -363,7 +363,10 @@ class Chain:
         passed to ``value(datetime)`` or ``value(date)`` are parsed via
         ``datetime.fromisoformat()`` after normalizing a trailing ``Z``/``z`` to
         ``+00:00`` (taking ``.date()`` for ``date``); other text and non-string
-        inputs stay on the verbatim path. A ``type_``
+        inputs stay on the verbatim path. If a class conversion fails but the
+        value is already an instance of that class, return it unchanged without
+        reporting a failure. Successful conversions still run normally.
+        A ``type_``
         that is not callable at all is a bug in the calling code, not a shape
         the data arrived in, so it raises :class:`TypeError` — even for a
         missing node, and before strict mode gets a say.
@@ -396,6 +399,8 @@ class Chain:
                 raise TypeError
             return type_(wrapped)
         except _COERCION_FAILURES:
+            if isinstance(type_, type) and isinstance(wrapped, type_):
+                return wrapped
             # Diagnostics must not introduce a new exception when a caller's
             # converter metadata or the value's repr cannot be read.
             try:
