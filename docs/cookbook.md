@@ -274,6 +274,17 @@ print(account.user.nickname.trace())  # "user.nickname: resolved (None)"
 print(account.user.email.trace())     # "user.email: missing"
 ```
 
+If the parent itself is null, the trace names it too:
+
+```python
+account = Chain({"user": None})
+print(account.user.address.city.trace())
+# "user.address.city: missing at user.address (user is None)"
+```
+
+`on_missing` still reports the first failed child hop, `user.address`, once.
+Reading `account.user` itself remains resolved and sends no missing event.
+
 Indexes are recorded too, including the one you're on mid-loop, so a bad row in
 a batch names itself instead of hiding in an aggregate:
 

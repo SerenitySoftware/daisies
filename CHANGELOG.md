@@ -2,6 +2,10 @@
 
 ## Unreleased — next minor release
 
+- Failed navigation past an explicit `None` now names the null parent in
+  `.trace()` and strict errors, such as `user.address: missing (user is None)`.
+  `on_missing` still reports the failed child hop once.
+
 - Document that wrapped-value method calls return raw results and end safe
   navigation, with examples for rewrapping and explicit defaults.
 

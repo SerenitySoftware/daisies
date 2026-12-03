@@ -541,6 +541,15 @@ print(data.user.nickname.trace())  # "user.nickname: resolved (None)"
 print(data.user.absent.trace())    # "user.absent: missing"
 ```
 
+Navigating past an explicit `None` names that parent, while keeping the failed
+child hop in the path:
+
+```python
+data = Chain({"user": None})
+print(data.user.address.trace())       # "user.address: missing (user is None)"
+print(data.user.address.city.trace())  # "user.address.city: missing at user.address (user is None)"
+```
+
 Indexes and bracket lookups read the way you wrote them, including inside a loop, so a bad row in a batch names itself:
 
 ```python
@@ -588,7 +597,8 @@ The observer is a bystander and behaves like one:
 - It never changes what navigation returns.
 - Anything the callback raises is swallowed rather than surfacing at the call site, so a broken metric can't break a data read.
 - A callback that navigates missing data itself won't call itself back.
-- An explicit `None` is a value the vendor sent, not a field that vanished, so it reports nothing.
+- Reading an explicit `None` reports nothing. Navigating past it reports the
+  failed child hop once (`user.address` above); `.trace()` also names the null parent.
 - With no observer registered, a miss checks the current context and process default.
 
 A bare `daisies.on_missing(callback)` sets the process default, so a callback

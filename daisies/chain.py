@@ -278,7 +278,7 @@ class Chain:
 
     def _missing_hint(self) -> str:
         """Inspect only when raising; diagnostics must not break safe navigation."""
-        if self._missed_at is None:
+        if self._missed_at is None or self._missed_parent is None:
             return ""
         parent = self._missed_parent
         if not isdictlike(parent):
@@ -526,18 +526,22 @@ class Chain:
 
         A node that resolved reports the path it walked instead, and an
         explicit ``None`` says so, so a key that is present but null stays
-        distinguishable from one that was never there. Tracing is pure
+        distinguishable from one that was never there. A failed hop past
+        ``None`` also names the null parent. Tracing is pure
         bookkeeping and never changes what navigation returns. On this same
         node, the last attempted conversion adds its failure until another
         conversion succeeds; navigation and bare reads leave the value intact.
         """
         path = _render_path(self._path)
+        null_parent = ""
+        if self._missed_at is not None and self._missed_parent is None:
+            null_parent = f" ({_render_path(self._missed_at[:-1])} is None)"
         if self._missed_at == self._path:
             # The very hop you asked for is the one that failed; naming it
             # twice would just pad the log line.
-            return f"{path}: missing"
+            return f"{path}: missing{null_parent}"
         if self._missed_at is not None:
-            return f"{path}: missing at {_render_path(self._missed_at)}"
+            return f"{path}: missing at {_render_path(self._missed_at)}{null_parent}"
         if self._wrapped is None:
             return f"{path}: resolved (None)"
         if self._coercion_failed is not None:
