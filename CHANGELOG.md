@@ -2,6 +2,11 @@
 
 ## Unreleased — next minor release
 
+- Behavior change: `.value(Decimal)` on a `float` now converts via
+  `Decimal(str(value))` so JSON numbers such as `19.99` become
+  `Decimal('19.99')` instead of their binary floating-point expansion.
+  `int`, `str`, and `Decimal` inputs keep `Decimal()` verbatim.
+
 - `.json(allow_nan=False)` now honors the never-raise promise: non-finite floats
   (`NaN`, `Infinity`, `-Infinity`) degrade to JSON `null` as values and to their
   string form (`"nan"`, `"inf"`, `"-inf"`) as dict keys instead of raising

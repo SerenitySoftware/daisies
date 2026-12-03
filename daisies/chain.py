@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields, is_dataclass
+from decimal import Decimal
 from difflib import get_close_matches
 from inspect import getattr_static, isbuiltin, ismethoddescriptor
 from math import isfinite
@@ -345,7 +346,10 @@ class Chain:
         case-insensitively (ignoring surrounding whitespace) against
         ``true``/``1``/``yes``/``on`` and ``false``/``0``/``no``/``off``/``""``;
         any other text counts as a coercion failure, while non-strings keep
-        Python's ``bool()``. A ``type_``
+        Python's ``bool()``. Floats passed to ``value(Decimal)`` are converted
+        via ``Decimal(str(value))`` so JSON numbers preserve their decimal
+        representation instead of their binary float expansion, while ``int``,
+        ``str``, and ``Decimal`` inputs stay on the verbatim path. A ``type_``
         that is not callable at all is a bug in the calling code, not a shape
         the data arrived in, so it raises :class:`TypeError` — even for a
         missing node, and before strict mode gets a say.
@@ -369,6 +373,8 @@ class Chain:
         try:
             if type_ is bool and isinstance(wrapped, str):
                 return _BOOL_STRINGS[wrapped.strip().lower()]
+            if type_ is Decimal and isinstance(wrapped, float):
+                return Decimal(str(wrapped))
             if not _matches_coercion_kind(type_, wrapped):
                 raise TypeError
             return type_(wrapped)

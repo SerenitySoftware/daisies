@@ -124,6 +124,7 @@ class TestReadmeExamples(unittest.TestCase):
         assert data.user.missing.value(int, default=0) == 0
         assert data.user.role.value(int, default=-1) == -1
         assert Chain({"amt": "n/a"}).amt.value(Decimal, default=Decimal("0")) == Decimal("0")
+        assert Chain({"amt": 19.99}).amt.value(Decimal, default=Decimal("0")) == Decimal("19.99")
         assert Chain({"name": {"first": "Ada"}}).name.value(str, default="") == ""
         assert Chain({"tags": "urgent"}).tags.value(list, default=[]) == []
         # `default` is keyword-only; a bare positional string is refused, not swallowed.
