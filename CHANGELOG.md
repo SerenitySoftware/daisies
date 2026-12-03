@@ -2,6 +2,11 @@
 
 ## Unreleased — next minor release
 
+- Behavior change: `.value(Decimal)` on a `float` now converts via
+  `Decimal(str(value))` so JSON numbers such as `19.99` become
+  `Decimal('19.99')` instead of their binary floating-point expansion.
+  `int`, `str`, and `Decimal` inputs keep `Decimal()` verbatim.
+
 - Absent IPython display probes (`_ipython_*`, `_repr_*`) and Django callable
   flags (`do_not_call_in_templates`, `alters_data`) now raise `AttributeError`
   without adding missing paths or notifying `on_missing`. Real keys and object

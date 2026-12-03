@@ -688,6 +688,97 @@ class TestValueContainerKindCoercion(unittest.TestCase):
         assert Chain("hello").value(str.upper) == "HELLO"
 
 
+class TestValueDecimalFloatCoercion(unittest.TestCase):
+    """`.value(Decimal)` on a float uses `Decimal(str(x))` instead of binary expansion."""
+
+    def test_float_coerces_via_shortest_decimal_string(self):
+        cases = [
+            (19.99, Decimal("19.99")),
+            (0.1, Decimal("0.1")),
+            (0.2, Decimal("0.2")),
+            (0.3, Decimal("0.3")),
+            (-12.34, Decimal("-12.34")),
+            (0.0, Decimal("0.0")),
+            (1e-7, Decimal("1e-07")),
+            (1e20, Decimal("1e+20")),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                result = Chain({"amount": raw}).amount.value(Decimal, default=Decimal("0"))
+                assert result == expected
+                assert str(result) == str(expected)
+
+    def test_json_number_amount_sums_and_serializes_cleanly(self):
+        import json
+
+        inv = Chain(json.loads('{"amount": 19.99}'))
+        amount = inv.amount.value(Decimal, default=Decimal("0"))
+        assert amount == Decimal("19.99")
+        assert sum(amount for _ in range(10)) == Decimal("199.90")
+        assert Chain({"amount": amount}).json() == '{"amount": "19.99"}'
+
+    def test_special_floats_convert_via_str(self):
+        inf_val = Chain(float("inf")).value(Decimal)
+        neg_inf_val = Chain(float("-inf")).value(Decimal)
+        nan_val = Chain(float("nan")).value(Decimal)
+        neg_zero_val = Chain(-0.0).value(Decimal)
+        assert inf_val.is_infinite() and inf_val > 0
+        assert neg_inf_val.is_infinite() and neg_inf_val < 0
+        assert nan_val.is_nan()
+        assert neg_zero_val == Decimal("0") and neg_zero_val.is_signed()
+
+    def test_non_float_inputs_stay_on_verbatim_path(self):
+        assert Chain(19).value(Decimal) == Decimal(19)
+        assert str(Chain(19).value(Decimal)) == "19"
+        assert Chain("19.99").value(Decimal) == Decimal("19.99")
+        assert str(Chain("19.90").value(Decimal)) == "19.90"
+        assert str(Chain(Decimal("19.90")).value(Decimal)) == "19.90"
+        assert Chain(True).value(Decimal) == Decimal(1)
+
+    def test_strict_mode_and_diagnostics_on_float(self):
+        inv = Chain({"amount": 19.99}, strict=True)
+        node = inv.amount
+        seen = []
+        with on_missing(seen.append):
+            assert node.value(Decimal) == Decimal("19.99")
+        assert seen == []
+        assert node.trace() == "amount: resolved"
+
+    def test_missing_none_and_invalid_inputs_unchanged(self):
+        assert Chain({"amount": None}).amount.value(Decimal, default=Decimal("0")) == Decimal("0")
+        assert Chain({}).amount.value(Decimal, default=Decimal("0")) == Decimal("0")
+        assert Chain({"amount": "abc"}).amount.value(Decimal, default=Decimal("0")) == Decimal("0")
+        assert Chain({"amount": {}}).amount.value(Decimal, default=Decimal("0")) == Decimal("0")
+
+        with self.assertRaises(MissingPathError):
+            Chain({}, strict=True).amount.value(Decimal)
+
+        bad = Chain({"amount": "abc"}, strict=True).amount
+        with self.assertRaises(CoercionError) as caught:
+            bad.value(Decimal)
+        assert str(caught.exception) == "amount: resolved, but Decimal('abc') failed"
+
+    def test_float_subclass_with_unparseable_str_falls_back(self):
+        class WeirdFloat(float):
+            def __str__(self) -> str:
+                return "not-a-decimal"
+
+        node = Chain({"amount": WeirdFloat(1.5)}).amount
+        seen = []
+        with on_missing(seen.append):
+            assert node.value(Decimal, default=Decimal("0")) == Decimal("0")
+        assert seen == ["amount (Decimal)"]
+        assert node.trace() == "amount: resolved, but Decimal(1.5) failed"
+
+    def test_custom_callable_and_decimal_subclass_are_untouched(self):
+        class SubDecimal(Decimal):
+            pass
+
+        # Identity check: only exact `Decimal` gets the float-via-str special case.
+        assert Chain(19.99).value(lambda v: Decimal(v)) == Decimal(19.99)
+        assert Chain(19.99).value(SubDecimal) == SubDecimal(19.99)
+
+
 class TestValueDoesNotShadowDictAccess(unittest.TestCase):
     """The new `.value` method takes precedence over a dict's "value" key.
 
