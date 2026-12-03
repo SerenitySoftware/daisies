@@ -1,4 +1,5 @@
 from collections import UserDict
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import MappingProxyType
 import copy
@@ -777,6 +778,130 @@ class TestValueDecimalFloatCoercion(unittest.TestCase):
         # Identity check: only exact `Decimal` gets the float-via-str special case.
         assert Chain(19.99).value(lambda v: Decimal(v)) == Decimal(19.99)
         assert Chain(19.99).value(SubDecimal) == SubDecimal(19.99)
+
+
+class TestValueDatetimeAndDate(unittest.TestCase):
+    """`.value(datetime)` and `.value(date)` parse ISO 8601 strings."""
+
+    def test_datetime_parses_iso_strings_including_z_suffix(self):
+        utc_expected = datetime(2026, 10, 15, 12, 0, tzinfo=timezone.utc)
+        assert Chain({"created_at": "2026-10-15T12:00:00Z"}).created_at.value(datetime) == utc_expected
+        assert Chain({"created_at": "2026-10-15T12:00:00z"}).created_at.value(datetime) == utc_expected
+        assert Chain({"created_at": "2026-10-15T12:00:00+00:00"}).created_at.value(datetime) == utc_expected
+        assert Chain("2026-10-15T12:00:00.123456Z").value(datetime) == datetime(
+            2026, 10, 15, 12, 0, 0, 123456, tzinfo=timezone.utc
+        )
+        assert Chain("2026-10-15T12:00:00+02:00").value(datetime) == datetime(
+            2026, 10, 15, 12, 0, tzinfo=timezone(timedelta(hours=2))
+        )
+        assert Chain("2026-10-15T12:00:00").value(datetime) == datetime(2026, 10, 15, 12, 0)
+        assert Chain("2026-10-15 12:00:00").value(datetime) == datetime(2026, 10, 15, 12, 0)
+        assert Chain("2026-10-15").value(datetime) == datetime(2026, 10, 15, 0, 0)
+
+    def test_date_parses_iso_date_and_datetime_strings(self):
+        expected = date(2026, 10, 15)
+        for raw in (
+            "2026-10-15",
+            "2026-10-15T12:00:00Z",
+            "2026-10-15T12:00:00z",
+            "2026-10-15T23:30:00+02:00",
+            "2026-10-15 00:00:00",
+        ):
+            with self.subTest(raw=raw):
+                result = Chain({"born_on": raw}).born_on.value(date)
+                assert result == expected
+                assert type(result) is date
+
+    def test_strict_mode_and_diagnostics_on_valid_iso_strings(self):
+        data = Chain({"created_at": "2026-10-15T12:00:00Z", "born_on": "2026-10-15"}, strict=True)
+        dt_node = data.created_at
+        d_node = data.born_on
+        seen = []
+        with on_missing(seen.append):
+            assert dt_node.value(datetime) == datetime(2026, 10, 15, 12, 0, tzinfo=timezone.utc)
+            assert d_node.value(date) == date(2026, 10, 15)
+        assert seen == []
+        assert dt_node.trace() == "created_at: resolved"
+        assert d_node.trace() == "born_on: resolved"
+
+    def test_invalid_strings_fall_back_and_report_diagnostics(self):
+        sentinel = object()
+        for raw in ("", "not-a-date", "2026-13-45", "2026-10-15Z", "10/15/2026", "Z", "z", " 2026-10-15 "):
+            for target, label in ((datetime, "datetime"), (date, "date")):
+                with self.subTest(raw=raw, target=label):
+                    node = Chain({"when": raw}).when
+                    seen = []
+                    with on_missing(seen.append):
+                        assert node.value(target) is None
+                        assert node.value(target, default=sentinel) is sentinel
+                    assert seen == [f"when ({label})", f"when ({label})"]
+                    assert node.trace() == f"when: resolved, but {label}({raw!r}) failed"
+
+                    strict_node = Chain({"when": raw}, strict=True).when
+                    with self.assertRaises(CoercionError) as caught:
+                        strict_node.value(target)
+                    assert str(caught.exception) == f"when: resolved, but {label}({raw!r}) failed"
+
+    def test_non_strings_keep_verbatim_path(self):
+        sentinel = object()
+        non_strings = (
+            1760529600,
+            1760529600.0,
+            {"year": 2026},
+            [2026, 10, 15],
+            True,
+            b"2026-10-15",
+            datetime(2026, 10, 15, 12, 0, tzinfo=timezone.utc),
+            date(2026, 10, 15),
+        )
+        for raw in non_strings:
+            for target, label in ((datetime, "datetime"), (date, "date")):
+                with self.subTest(raw=raw, target=label):
+                    node = Chain({"when": raw}).when
+                    seen = []
+                    with on_missing(seen.append):
+                        assert node.value(target, default=sentinel) is sentinel
+                    assert seen == [f"when ({label})"]
+                    assert node.trace() == f"when: resolved, but {label}({raw!r}) failed"
+
+                    strict_node = Chain({"when": raw}, strict=True).when
+                    with self.assertRaises(CoercionError):
+                        strict_node.value(target)
+
+    def test_missing_and_none_inputs_unchanged(self):
+        fallback_dt = datetime(2000, 1, 1, tzinfo=timezone.utc)
+        fallback_d = date(2000, 1, 1)
+        assert Chain({"when": None}).when.value(datetime, default=fallback_dt) == fallback_dt
+        assert Chain({}).when.value(datetime, default=fallback_dt) == fallback_dt
+        assert Chain({"when": None}).when.value(date, default=fallback_d) == fallback_d
+        assert Chain({}).when.value(date, default=fallback_d) == fallback_d
+
+        with self.assertRaises(MissingPathError):
+            Chain({}, strict=True).when.value(datetime)
+        with self.assertRaises(MissingPathError):
+            Chain({}, strict=True).when.value(date)
+
+    def test_str_subclass_is_parsed(self):
+        class IsoStr(str):
+            pass
+
+        assert Chain(IsoStr("2026-10-15T12:00:00Z")).value(datetime) == datetime(
+            2026, 10, 15, 12, 0, tzinfo=timezone.utc
+        )
+        assert Chain(IsoStr("2026-10-15")).value(date) == date(2026, 10, 15)
+
+    def test_custom_callables_and_subclasses_are_untouched(self):
+        class SubDateTime(datetime):
+            pass
+
+        class SubDate(date):
+            pass
+
+        sentinel = object()
+        # Identity check: subclasses keep verbatim call behavior (TypeError -> fallback).
+        assert Chain("2026-10-15T12:00:00Z").value(SubDateTime, default=sentinel) is sentinel
+        assert Chain("2026-10-15").value(SubDate, default=sentinel) is sentinel
+        assert Chain("2026-10-15").value(lambda v: f"raw:{v}") == "raw:2026-10-15"
 
 
 class TestValueDoesNotShadowDictAccess(unittest.TestCase):
