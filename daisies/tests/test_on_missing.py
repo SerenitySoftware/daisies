@@ -61,12 +61,10 @@ class TestOnMissingReportsTheFailingHop(ObserverTestCase):
         # An explicit None is a value the vendor sent, not a field that vanished.
         assert self.seen == []
 
-    def test_a_pluck_that_skips_an_absent_key_is_not_a_miss(self):
-        # Plucking names what's allowed through, so a key that isn't there is
-        # expected rather than a signal.
+    def test_a_pluck_reports_each_skipped_key(self):
         Chain({"id": 7}).pluck("id", "email").dict()
 
-        assert self.seen == []
+        assert self.seen == ["['email']"]
 
 
 class TestOnMissingStaysOutOfTheWay(ObserverTestCase):

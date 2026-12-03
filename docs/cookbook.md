@@ -180,6 +180,11 @@ print(user.internal.pluck("risk_score").dict())  # {"risk_score": 0.92}
 ```
 
 
+Skipped keys notify `on_missing` with their source bracket paths, such as
+`['phone']` above. The projection still resolves and strict mode allows
+optional keys to be absent. A missing source node still raises in strict mode.
+
+
 ## Exploring an unknown payload with `.tree()`
 
 Before writing any navigation against an undocumented endpoint, look at the

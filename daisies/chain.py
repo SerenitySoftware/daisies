@@ -511,8 +511,10 @@ class Chain:
             {'id': 7, 'email': 'a@b.c'}
 
         Keys come back in the order you asked for them. A key that is absent is
-        skipped silently rather than filled in with ``None``, so a present-but-
-        null field stays distinguishable from one that was never sent. In
+        skipped rather than filled in with ``None``, so a present-but-null
+        field stays distinguishable from one that was never sent. Each skipped
+        key notifies ``on_missing`` with its bracket path off the source node.
+        The projection still resolves, including in strict mode. In
         keeping with the never-raise philosophy, a missing node or a value that
         has no public fields plucks to an empty dict — in a strict region, plucking
         off a hop that never resolved raises instead. The result stays wrapped,
@@ -525,10 +527,12 @@ class Chain:
             try:
                 if key in source:
                     picked[key] = source[key]
+                    continue
             except TypeError:
                 # An unhashable key can never be in a mapping. Skipping it keeps
                 # the promise that navigation never raises at the caller.
-                continue
+                pass
+            self._navigate(f"[{key!r}]", _MISSING)
 
         return self._navigate(f".pluck({', '.join(repr(key) for key in keys)})", picked)
 

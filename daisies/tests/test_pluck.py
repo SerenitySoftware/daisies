@@ -1,7 +1,9 @@
 import json
 import unittest
 
-from daisies import Chain
+import pytest
+
+from daisies import Chain, MissingPathError, on_missing, strict
 
 
 class TestPluck(unittest.TestCase):
@@ -15,7 +17,7 @@ class TestPluck(unittest.TestCase):
         data = Chain({"a": 1, "b": 2, "c": 3})
         assert list(data.pluck("c", "a").dict()) == ["c", "a"]
 
-    def test_absent_keys_are_skipped_silently(self):
+    def test_absent_keys_are_skipped_in_the_output(self):
         data = Chain({"id": 7})
         assert data.pluck("id", "nope", "also_nope").dict() == {"id": 7}
 
@@ -119,3 +121,49 @@ class TestPluckDoesNotShadowKeys(unittest.TestCase):
         c = Chain({"pluck": "x"})
         assert callable(c.pluck)
         assert c["pluck"] == "x"
+
+
+@pytest.mark.parametrize("mode", [None, False, True])
+def test_skipped_keys_report_source_paths_without_changing_projection(mode):
+    seen = []
+    data = Chain({"user": {"id": 7, "nickname": None}}, strict=mode).user
+    with strict(), on_missing(seen.append):
+        result = data.pluck("id", "emial", "phone-number", 3, ["bad"], "nickname")
+        assert result.dict() == {"id": 7, "nickname": None}
+        assert result.exists()
+        assert not result.is_missing()
+        assert result.trace().endswith(": resolved")
+        assert data.trace() == "user: resolved"
+    assert seen == ["user['emial']", "user['phone-number']", "user[3]", "user[['bad']]"]
+
+
+@pytest.mark.parametrize("raw", [None, 42, [], {"id": 7}])
+def test_empty_projection_reports_missing_fields(raw):
+    seen = []
+    with on_missing(seen.append):
+        result = Chain(raw, strict=True).pluck("email")
+        assert result.dict() == {}
+        assert result.exists()
+        assert result.trace() == "pluck('email'): resolved"
+    assert seen == ["['email']"]
+
+
+def test_missing_parent_reports_only_the_first_failed_hop():
+    seen = []
+    with on_missing(seen.append):
+        node = Chain({}).user.address
+        assert node.pluck("email", "phone").dict() == {}
+        with pytest.raises(MissingPathError):
+            Chain({}, strict=True).user.pluck("email")
+    assert seen == ["user", "user"]
+
+
+def test_object_projection_reports_missing_public_fields():
+    class User:
+        def __init__(self):
+            self.id = 7
+
+    seen = []
+    with on_missing(seen.append):
+        assert Chain({"user": User()}).user.pluck("id", "email").dict() == {"id": 7}
+    assert seen == ["user['email']"]
