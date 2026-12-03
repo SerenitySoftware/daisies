@@ -347,6 +347,17 @@ print(data.user.nickname.fallback("anonymous").value())  # None
 
 `.value(default=...)` continues to treat both missing values and explicit `None` as reasons to use its terminal default. Use `.fallback()` when the distinction matters.
 
+Pass `on_none=True` to also replace an explicit `None` and keep navigating. Other values, including `0`, `False`, and empty containers, still win. The default is `on_none=False`, which keeps explicit nulls. Set the option on each fallback that should skip a null source:
+
+```python
+data = Chain({"user": {"email": None}, "contact": {"email": "ada@example.com"}})
+email = data.user.email.fallback(data.contact.email, on_none=True).fallback("noreply@example.com", on_none=True)
+print(email.value())  # "ada@example.com"
+
+order = Chain({"shipping": None, "billing": {"address": {"city": "Austin"}}})
+print(order.shipping.fallback(order.billing, on_none=True).address.city.value())  # "Austin"
+```
+
 ### Usage: Getting data back out with `.json()`, `.dict()`, and `.list()`
 Once you've navigated to the part of a payload you care about, you usually want to send it back out — re-serialize it for another API, log it, cache it, or hand it to a template. Daisies gives you three unwrapping methods so you never have to reach for `json.dumps(...)` or the private `._wrapped` attribute.
 
