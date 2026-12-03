@@ -529,7 +529,7 @@ Objects with public data fields show their type name and field structure,
 including nested objects and objects inside lists. Iterable models show their
 fields before their iteration shape. The same depth and item limits apply.
 
-Tab completion knows the payload too: in the Python REPL, IPython, or Jupyter, typing `data.user.` and pressing Tab offers the keys of `user` (and an object's attributes) alongside Daisies' own methods. Keys you can't write after a dot, like `"jeffrey-epstein"` or `"class"`, are left out — reach those with square brackets.
+Tab completion knows the payload too: in the Python REPL, IPython, or Jupyter, typing `data.user.` and pressing Tab offers the keys of `user` (and an object's attributes) alongside Daisies' own methods. Python keyword keys appear with a trailing underscore, such as `class_`. Other keys you can't write after a dot, like `"jeffrey-epstein"`, are left out — reach those with square brackets.
 
 ### Usage: Explaining an empty result with `.trace()`
 Safe navigation has one blind spot: when a chain comes back `None`, it won't tell you *why*. Did the field move? Did the vendor stop sending it? Did you just typo a key? `.trace()` answers that in one line you can drop straight into a log.
@@ -761,6 +761,23 @@ new chain should enforce strict mode outside a `daisies.strict()` context.
 Chain helpers such as `.fallback()` follow their own documented return rules.
 
 ### Usage: Navigating reserved words and invalid keys
+For mappings, add a trailing underscore to read a Python keyword key:
+
+```python
+data = Chain({"from": {"id": 7}, "if": True, "with": {"node-version": 20}})
+
+print(data.from_.id.value())              # 7
+print(data.if_.value())                   # True
+print(data.with_["node-version"].value())  # 20
+print(data.from_.id.trace())              # "['from'].id: resolved"
+```
+
+A literal key such as `"from_"` wins when present, even when its value is `None`.
+Only hard Python keywords gain this alias: `id_`, `type_`, and `match_` still
+look for those exact keys. Object attributes keep their exact names.
+Diagnostics from `.trace()`, strict mode, and `on_missing` use the real keyword
+key, such as `['from']`. Square brackets always read the exact key you supply.
+
 Certain names are reserved in Python, so if your data contains keys that are reserved words or against the Python grammar,
 you can still access them by using the square bracket notation. In fact, you never have to use the dot notation if you hate it! Either way Daisies will make sure it's safe navigation.
 
