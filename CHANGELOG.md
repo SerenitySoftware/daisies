@@ -2,6 +2,11 @@
 
 ## Unreleased — next minor release
 
+- Absent IPython display probes (`_ipython_*`, `_repr_*`) and Django callable
+  flags (`do_not_call_in_templates`, `alters_data`) now raise `AttributeError`
+  without adding missing paths or notifying `on_missing`. Real keys and object
+  attributes still win; bracket reads and other private names keep safe navigation.
+
 - Behavior change: `.pluck()` now reports each requested key that is absent to
   `on_missing`, using its source bracket path such as `user['email']`. The
   projection is unchanged: the key is still left out, `.trace()` still says
