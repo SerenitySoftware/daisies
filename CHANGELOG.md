@@ -2,6 +2,10 @@
 
 ## Unreleased — next minor release
 
+- String bracket keys now read attributes on plain objects, so variable keys
+  work on dataclasses and SDK responses. Containers and scalars keep their
+  existing bracket behavior.
+
 - Document that wrapped-value method calls return raw results and end safe
   navigation, with examples for rewrapping and explicit defaults.
 
