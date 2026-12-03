@@ -62,16 +62,18 @@ def test_plain_objects_keep_exact_attribute_names():
 
 
 @pytest.mark.parametrize("name", keyword.kwlist)
-def test_completion_offers_aliases_without_navigating(name):
+def test_dir_offers_aliases_without_navigating_and_repl_completes(name):
     data = Chain({name: 7})
     seen = []
     with daisies.on_missing(seen.append):
         names = dir(data)
         assert name not in names
         assert name + "_" in names
-        matches = rlcompleter.Completer({"data": data}).attr_matches("data." + name + "_")
-        assert "data." + name + "_" in {match.rstrip("(") for match in matches}
     assert seen == []
+    # Older rlcompleter versions inspect callable fields via inspect.signature,
+    # which can itself probe data attributes; dir() above must stay read-only.
+    matches = rlcompleter.Completer({"data": data}).attr_matches("data." + name + "_")
+    assert "data." + name + "_" in {match.rstrip("(") for match in matches}
 
 
 def test_documented_keyword_example():
