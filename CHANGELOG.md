@@ -2,6 +2,11 @@
 
 ## Unreleased — next minor release
 
+- Absent IPython display probes (`_ipython_*`, `_repr_*`) and Django callable
+  flags (`do_not_call_in_templates`, `alters_data`) now raise `AttributeError`
+  without adding missing paths or notifying `on_missing`. Real keys and object
+  attributes still win; bracket reads and other private names keep safe navigation.
+
 - Document that wrapped-value method calls return raw results and end safe
   navigation, with examples for rewrapping and explicit defaults.
 

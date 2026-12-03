@@ -633,40 +633,44 @@ class Chain:
         if name.startswith("__") and name.endswith("__"):
             raise AttributeError(name)
 
-        self._use_as_data()
         wrapped = self._wrapped
         step = f".{name}"
-
-        if isdictlike(wrapped):
+        mapping = isdictlike(wrapped)
+        got = _MISSING
+        read_failed = False
+        if mapping:
             got = wrapped.get(name, _MISSING)
-            if got is not _MISSING:
-                # A data key wins over the keys()/values()/items() proxies, so
-                # `data.items[1]` still navigates a field literally named
-                # "items". Reach a shadowed proxy via the method call instead.
-                return self._navigate(step, got)
-            if name in ("keys", "values", "items"):
-                return self._navigate(step, _MISSING, view=(self, name))
-            return self._navigate(step, _MISSING)
-
-        if self._exists and wrapped is not None:
+        elif self._exists and wrapped is not None:
             try:
                 got = getattr(wrapped, name, _MISSING)
             except _COERCION_FAILURES:
                 # A property may fail while reading data of the wrong shape.
-                # Record that hop, including view names, as missing data.
-                return self._navigate(step, _MISSING)
-            if got is not _MISSING:
-                if isbuiltin(got):
-                    member = getattr_static(wrapped, name, None)
-                    # Builtin type methods are callable access, not fields.
-                    # Inspect without invoking descriptors again; stored
-                    # attributes and Python overrides still count as data.
-                    if ismethoddescriptor(member) or isinstance(member, staticmethod):
-                        return self._navigate(step, _MISSING, view=got)
-                # A real attribute wins over the keys()/values()/items()
-                # proxies just as a data key does above, so an object with a
-                # field named `items` navigates to the field.
-                return self._navigate(step, got)
+                read_failed = True
+
+        # Frameworks ask about these names to inspect callable/display behavior.
+        # Real data still wins; absent probes must not navigate or consume a
+        # deferred method node as data (which would itself notify the observer).
+        if got is _MISSING and (
+            name.startswith(("_ipython_", "_repr_")) or name in ("do_not_call_in_templates", "alters_data")
+        ):
+            raise AttributeError(name)
+
+        self._use_as_data()
+        if read_failed:
+            return self._navigate(step, _MISSING)
+        if got is not _MISSING:
+            if not mapping and isbuiltin(got):
+                member = getattr_static(wrapped, name, None)
+                # Builtin type methods are callable access, not fields.
+                # Inspect without invoking descriptors again; stored
+                # attributes and Python overrides still count as data.
+                if ismethoddescriptor(member) or isinstance(member, staticmethod):
+                    return self._navigate(step, _MISSING, view=got)
+            # Real keys and attributes win over the dict-view proxies.
+            return self._navigate(step, got)
+
+        if mapping and name in ("keys", "values", "items"):
+            return self._navigate(step, _MISSING, view=(self, name))
 
         # keys()/values()/items() stay null-tolerant off anything else: a
         # missing node, a None, or a value that has no such attribute answers

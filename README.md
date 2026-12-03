@@ -583,6 +583,14 @@ print(misses)  # Counter({'users[0].email': 1, 'users[1].email': 1})
 
 Only the *first* failure in a chain fires. `data.user.address.city` with no `address` reports `user.address` once, not three misses for one absent field — you get the field that actually vanished, not the fallout.
 
+Absent framework probes raise `AttributeError` without recording a missing path:
+names starting with `_ipython_` or `_repr_`, plus Django's
+`do_not_call_in_templates` and `alters_data`. This keeps notebook display and
+template checks out of `on_missing`. Real keys and object attributes with these
+names still win. Use brackets, such as `data["alters_data"]`, to read an absent
+probe-named key as missing data. Other private names, including `_id`, keep
+normal safe navigation.
+
 The observer is a bystander and behaves like one:
 
 - It never changes what navigation returns.
