@@ -153,6 +153,9 @@ class TestReadmeExamples(unittest.TestCase):
 
         assert Chain({date(2026, 7, 9): 12}).json() == '{"2026-07-09": 12}'
 
+    def test_json_allow_nan_false_degrades_nonfinite_floats(self):
+        assert Chain({"temp": float("nan"), "hi": float("inf")}).json(allow_nan=False) == '{"temp": null, "hi": null}'
+
     def test_dict_views(self):
         settings = Chain({"user": {"theme": "dark", "lang": "en"}})
         assert settings.user.keys() == ["theme", "lang"]
