@@ -46,7 +46,7 @@ raw_event = {
 event = Chain(raw_event)
 session = event.data.object
 
-event_type = event.type.value()                       # "checkout.session.completed"
+event_type = event.type.require().value()             # "checkout.session.completed"
 amount_cents = session.amount_total.value(int, default=0)  # 2000
 email = session.customer_details.email.value()        # "buyer@example.com"
 order_id = session.metadata.order_id.value()          # "order_789"
@@ -58,6 +58,10 @@ name = session.customer_details.name.value(default="(no name)")  # "(no name)"
 # instead of raising KeyError:
 refund_reason = event.data.object.refund.reason.value()          # None
 ```
+
+`.require()` raises `MissingPathError` with the field's path if `type` is
+absent. It checks presence, so an explicit `None` still passes. The rest of
+the event stays tolerant: optional names and refund reasons keep their defaults.
 
 
 ## Walking a paginated REST response

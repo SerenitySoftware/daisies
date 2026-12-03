@@ -102,7 +102,7 @@ _OBSERVER_LOCK = Lock()
 
 
 class MissingPathError(Exception):
-    """Raised in strict mode when a value that never resolved is unwrapped.
+    """Raised for a missing path by strict mode or :meth:`Chain.require`.
 
     The message includes :meth:`Chain.trace` and, when available, a nearby key
     or the parent type at the first failed hop.
@@ -514,6 +514,17 @@ class Chain:
         """Return whether navigation failed to resolve this node."""
         self._use_as_data()
         return not self._exists
+
+    def require(self) -> Chain:
+        """Raise for a missing path; otherwise return this same node.
+
+        Checks presence only: explicit ``None`` and other falsy values pass.
+        Strictness stays unchanged, so later fields can still be optional.
+        """
+        self._use_as_data()
+        if not self._exists:
+            raise MissingPathError(self.trace())
+        return self
 
     def fallback(self, fallback: Any, *, on_none: bool = False) -> Chain:
         """Use ``fallback`` when missing, or also when null with ``on_none=True``.

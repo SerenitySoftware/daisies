@@ -2,6 +2,10 @@
 
 ## Unreleased — next minor release
 
+- `.require()` raises `MissingPathError` with the path's trace when a field is
+  absent and returns the same chain when present, including explicit `None`.
+  Later navigation and optional fields keep their existing strictness.
+
 - `.fallback(other, on_none=True)` now skips explicit `None` values as well as
   missing paths, keeping the result wrapped for further navigation. The default
   still keeps explicit nulls; other resolved values always win.
