@@ -2,10 +2,68 @@ import json
 import sys
 import unittest
 from contextlib import suppress
+from datetime import datetime
+from decimal import Decimal
+from enum import Enum
 
 import pytest
 
 from daisies import Chain
+
+
+class Color(Enum):
+    RED = "red"
+
+
+class CustomEncoder(json.JSONEncoder):
+    def default(self, obj):
+        if isinstance(obj, datetime):
+            return obj.isoformat() + "Z"
+        if isinstance(obj, Decimal):
+            return float(obj)
+        if isinstance(obj, Enum):
+            return obj.value
+        return super().default(obj)
+
+
+class TestJsonEncoder:
+    def test_custom_conversions_match_json_dumps(self):
+        raw = {"when": datetime(2026, 9, 30, 12, 5), "amt": Decimal("1.50"), "c": Color.RED}
+        assert Chain(raw).json(cls=CustomEncoder) == json.dumps(raw, cls=CustomEncoder)
+
+    def test_refused_values_stringify_without_losing_custom_conversions(self):
+        raw = {"amt": Decimal("1.50"), "unsupported": 2 + 3j}
+        assert json.loads(Chain(raw).json(cls=CustomEncoder)) == {"amt": 1.5, "unsupported": "(2+3j)"}
+
+    def test_explicit_default_takes_precedence(self):
+        raw = {"amt": Decimal("1.50")}
+        assert Chain(raw).json(cls=CustomEncoder, default=str) == json.dumps(raw, cls=CustomEncoder, default=str)
+
+    def test_explicit_none_default_uses_encoder_method(self):
+        raw = {"amt": Decimal("1.50")}
+        assert Chain(raw).json(cls=CustomEncoder, default=None) == json.dumps(raw, cls=CustomEncoder, default=None)
+
+    def test_explicit_default_errors_still_surface(self):
+        with pytest.raises(TypeError):
+            Chain(Decimal("1.50")).json(cls=CustomEncoder, default=sorted)
+
+    def test_repair_keeps_encoder_and_string_fallback(self):
+        from datetime import date
+
+        raw = {date(2026, 7, 9): [Decimal("1.50"), 2 + 3j]}
+        assert json.loads(Chain(raw).json(cls=CustomEncoder)) == {"2026-07-09": [1.5, "(2+3j)"]}
+
+    def test_encoder_uses_requested_options(self):
+        class OptionsEncoder(json.JSONEncoder):
+            def default(self, obj):
+                return {"indent": self.indent, "ensure_ascii": self.ensure_ascii}
+
+        raw = [object()]
+        options = {"indent": 2, "ensure_ascii": False, "sort_keys": True}
+        assert Chain(raw).json(cls=OptionsEncoder, **options) == json.dumps(raw, cls=OptionsEncoder, **options)
+
+    def test_none_cls_keeps_string_fallback(self):
+        assert Chain(Decimal("1.50")).json(cls=None) == '"1.50"'
 
 
 class TestJson(unittest.TestCase):

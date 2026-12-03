@@ -400,13 +400,30 @@ class Chain:
         ``"null"``, and a value :func:`json.dumps` doesn't understand (a
         ``datetime``, ``Decimal``, ``set``, …) degrades to its string form
         rather than raising ``TypeError``. Pass your own ``default=`` to
-        override that fallback. A dict *key* of one of those types degrades
+        override that fallback. With ``cls=``, the encoder's ``default`` runs
+        first; values it refuses with ``TypeError`` fall back to strings.
+        An explicit ``default=`` takes precedence over ``cls=``.
+        A dict *key* of one of those types degrades
         the same way — see :func:`_json_safe`, which also covers data that
         refers back to itself. Extra keyword arguments are forwarded to
         :func:`json.dumps`, so ``chain.json(indent=2, sort_keys=True)`` works.
         """
         self._fail_if_strict()
-        kwargs.setdefault("default", str)
+        if "default" not in kwargs:
+            encoder_cls = kwargs.get("cls")
+            if encoder_cls is None:
+                kwargs["default"] = str
+            else:
+                # Use the configured encoder instance so its default method
+                # can read options such as indent and ensure_ascii.
+                class FallbackEncoder(encoder_cls):
+                    def default(self, obj: Any) -> Any:
+                        try:
+                            return super().default(obj)
+                        except TypeError:
+                            return str(obj)
+
+                kwargs["cls"] = FallbackEncoder
         try:
             return _json.dumps(self._wrapped, indent=indent, **kwargs)
         except (TypeError, ValueError):

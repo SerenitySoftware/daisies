@@ -387,6 +387,8 @@ from datetime import date
 print(Chain({"when": date(2026, 7, 9)}).json())  # '{"when": "2026-07-09"}'
 ```
 
+Pass `cls=MyEncoder` to use a custom `json.JSONEncoder` subclass. Its `default()` method runs first; a value it refuses with `TypeError` falls back to its string form. An explicit `default=` takes precedence over the encoder's method, just as it does in `json.dumps`.
+
 That holds on either side of the colon. JSON only allows text keys, so a dictionary keyed by dates, `Decimal`s, UUIDs, or tuples — the sort you get from grouping records in Python rather than from parsing JSON — degrades its keys to the same string form instead of raising:
 
 ```python
