@@ -1,11 +1,70 @@
 import json
+import math
 import sys
 import unittest
 from contextlib import suppress
+from datetime import date, datetime
+from decimal import Decimal
+from enum import Enum
 
 import pytest
 
-from daisies import Chain
+from daisies import Chain, MissingPathError
+
+
+class Color(Enum):
+    RED = "red"
+
+
+class CustomEncoder(json.JSONEncoder):
+    def default(self, obj):
+        if isinstance(obj, datetime):
+            return obj.isoformat() + "Z"
+        if isinstance(obj, Decimal):
+            return float(obj)
+        if isinstance(obj, Enum):
+            return obj.value
+        return super().default(obj)
+
+
+class TestJsonEncoder:
+    def test_custom_conversions_match_json_dumps(self):
+        raw = {"when": datetime(2026, 9, 30, 12, 5), "amt": Decimal("1.50"), "c": Color.RED}
+        assert Chain(raw).json(cls=CustomEncoder) == json.dumps(raw, cls=CustomEncoder)
+
+    def test_refused_values_stringify_without_losing_custom_conversions(self):
+        raw = {"amt": Decimal("1.50"), "unsupported": 2 + 3j}
+        assert json.loads(Chain(raw).json(cls=CustomEncoder)) == {"amt": 1.5, "unsupported": "(2+3j)"}
+
+    def test_explicit_default_takes_precedence(self):
+        raw = {"amt": Decimal("1.50")}
+        assert Chain(raw).json(cls=CustomEncoder, default=str) == json.dumps(raw, cls=CustomEncoder, default=str)
+
+    def test_explicit_none_default_uses_encoder_method(self):
+        raw = {"amt": Decimal("1.50")}
+        assert Chain(raw).json(cls=CustomEncoder, default=None) == json.dumps(raw, cls=CustomEncoder, default=None)
+
+    def test_explicit_default_errors_still_surface(self):
+        with pytest.raises(TypeError):
+            Chain(Decimal("1.50")).json(cls=CustomEncoder, default=sorted)
+
+    def test_repair_keeps_encoder_and_string_fallback(self):
+        from datetime import date
+
+        raw = {date(2026, 7, 9): [Decimal("1.50"), 2 + 3j]}
+        assert json.loads(Chain(raw).json(cls=CustomEncoder)) == {"2026-07-09": [1.5, "(2+3j)"]}
+
+    def test_encoder_uses_requested_options(self):
+        class OptionsEncoder(json.JSONEncoder):
+            def default(self, obj):
+                return {"indent": self.indent, "ensure_ascii": self.ensure_ascii}
+
+        raw = [object()]
+        options = {"indent": 2, "ensure_ascii": False, "sort_keys": True}
+        assert Chain(raw).json(cls=OptionsEncoder, **options) == json.dumps(raw, cls=OptionsEncoder, **options)
+
+    def test_none_cls_keeps_string_fallback(self):
+        assert Chain(Decimal("1.50")).json(cls=None) == '"1.50"'
 
 
 class TestJson(unittest.TestCase):
@@ -133,13 +192,95 @@ class TestJson(unittest.TestCase):
         data = Chain({date(2026, 7, 9): "drop", 1: "b", "a": 2})
         assert data.json(sort_keys=True, skipkeys=True) == '{"1": "b", "a": 2}'
 
-    def test_sort_keys_with_allow_nan_false_still_rejects_nan_float_key(self):
-        with pytest.raises(ValueError):
-            Chain({float("inf"): 1, "a": 2}).json(sort_keys=True, allow_nan=False)
+    def test_sort_keys_with_allow_nan_false_stringifies_nonfinite_float_key(self):
+        assert Chain({float("inf"): 1, "a": 2}).json(sort_keys=True, allow_nan=False) == '{"a": 2, "inf": 1}'
 
     def test_sort_keys_homogeneous_int_keys_keep_stdlib_order(self):
         # When dumps accepts the dict directly, the fast path runs untouched.
         assert Chain({10: "b", 2: "a"}).json(sort_keys=True) == '{"2": "a", "10": "b"}'
+
+
+class TestJsonAllowNan:
+    def test_default_allow_nan_preserves_stdlib_tokens(self):
+        raw = {"temp": float("nan"), "hi": float("inf"), "lo": float("-inf")}
+        assert Chain(raw).json() == '{"temp": NaN, "hi": Infinity, "lo": -Infinity}'
+        assert Chain({float("nan"): 1}).json() == '{"NaN": 1}'
+
+    def test_default_allow_nan_on_repair_path_keeps_nonfinite_floats(self):
+        raw = {date(2026, 7, 9): float("nan"), float("inf"): 1}
+        assert Chain(raw).json() == '{"2026-07-09": NaN, "Infinity": 1}'
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_allow_nan_false_degrades_root_nonfinite_float_to_null(self, bad):
+        assert Chain(bad).json(allow_nan=False) == "null"
+
+    def test_allow_nan_false_degrades_nested_nonfinite_float_values_to_null(self):
+        raw = {
+            "temp": float("nan"),
+            "n": {"x": float("-inf"), "y": (1.5, float("inf"), 0.0)},
+            "items": [float("nan"), 2, "ok", True, None],
+        }
+        rendered = Chain(raw).json(allow_nan=False)
+
+        def reject_constant(token):
+            raise AssertionError(f"unexpected non-JSON constant: {token}")
+
+        assert json.loads(rendered, parse_constant=reject_constant) == {
+            "temp": None,
+            "n": {"x": None, "y": [1.5, None, 0.0]},
+            "items": [None, 2, "ok", True, None],
+        }
+
+    def test_allow_nan_false_stringifies_nonfinite_float_keys(self):
+        raw = {
+            float("nan"): 1,
+            float("inf"): 2,
+            float("-inf"): 3,
+            1.5: 4,
+            2: "two",
+            "nested": {float("inf"): float("nan")},
+        }
+        assert Chain(raw).json(allow_nan=False) == (
+            '{"nan": 1, "inf": 2, "-inf": 3, "1.5": 4, "2": "two", "nested": {"inf": null}}'
+        )
+
+    def test_allow_nan_false_with_sort_keys_and_mixed_keys(self):
+        raw = {float("nan"): float("inf"), float("-inf"): 1, 1.5: 2, "a": 3}
+        assert Chain(raw).json(sort_keys=True, allow_nan=False) == '{"-inf": 1, "1.5": 2, "a": 3, "nan": null}'
+
+    def test_allow_nan_false_with_skipkeys(self):
+        raw = {date(2026, 7, 9): "drop", float("inf"): float("nan"), "ok": 1}
+        assert Chain(raw).json(skipkeys=True, allow_nan=False) == '{"inf": null, "ok": 1}'
+
+    def test_allow_nan_false_with_custom_encoder_and_default(self):
+        raw = {"amt": Decimal("1.50"), "temp": float("nan"), "unsupported": 2 + 3j}
+        assert json.loads(Chain(raw).json(cls=CustomEncoder, allow_nan=False)) == {
+            "amt": 1.5,
+            "temp": None,
+            "unsupported": "(2+3j)",
+        }
+        assert json.loads(Chain({"nums": {3, 1, 2}, "x": float("inf")}).json(default=sorted, allow_nan=False)) == {
+            "nums": [1, 2, 3],
+            "x": None,
+        }
+
+    def test_allow_nan_false_with_cycle_and_nonfinite_float(self):
+        node = {"temp": float("nan")}
+        node["self"] = node
+        parsed = json.loads(Chain(node).json(allow_nan=False))
+        assert parsed["temp"] is None
+        assert parsed["self"].startswith("{'temp': nan")
+
+    def test_allow_nan_false_respects_strict_mode(self):
+        with pytest.raises(MissingPathError):
+            Chain({}, strict=True).missing.json(allow_nan=False)
+        assert Chain({"x": float("nan")}, strict=True).json(allow_nan=False) == '{"x": null}'
+
+    def test_allow_nan_false_does_not_mutate_input(self):
+        raw = {"temp": float("nan"), "vals": [float("inf")]}
+        assert Chain(raw).json(allow_nan=False) == '{"temp": null, "vals": [null]}'
+        assert math.isnan(raw["temp"])
+        assert math.isinf(raw["vals"][0])
 
 
 @pytest.mark.parametrize("container", [dict, list, tuple])

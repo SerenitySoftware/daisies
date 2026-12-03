@@ -46,7 +46,7 @@ raw_event = {
 event = Chain(raw_event)
 session = event.data.object
 
-event_type = event.type.value()                       # "checkout.session.completed"
+event_type = event.type.require().value()             # "checkout.session.completed"
 amount_cents = session.amount_total.value(int, default=0)  # 2000
 email = session.customer_details.email.value()        # "buyer@example.com"
 order_id = session.metadata.order_id.value()          # "order_789"
@@ -58,6 +58,10 @@ name = session.customer_details.name.value(default="(no name)")  # "(no name)"
 # instead of raising KeyError:
 refund_reason = event.data.object.refund.reason.value()          # None
 ```
+
+`.require()` raises `MissingPathError` with the field's path if `type` is
+absent. It checks presence, so an explicit `None` still passes. The rest of
+the event stays tolerant: optional names and refund reasons keep their defaults.
 
 
 ## Walking a paginated REST response
@@ -178,6 +182,11 @@ print(user.pluck("id", "phone").dict())  # {"id": "usr_88121"}
 # And it composes with the rest of navigation — trim a nested object the same way:
 print(user.internal.pluck("risk_score").dict())  # {"risk_score": 0.92}
 ```
+
+
+Skipped keys notify `on_missing` with their source bracket paths, such as
+`['phone']` above. The projection still resolves and strict mode allows
+optional keys to be absent. A missing source node still raises in strict mode.
 
 
 ## Exploring an unknown payload with `.tree()`
