@@ -412,13 +412,19 @@ print(customer.pluck("id", "email").dict())  # {"id": 42, "email": "ada@example.
 print(customer.pluck("id", "email").json())  # '{"id": 42, "email": "ada@example.com"}'
 ```
 
-Keys come back in the order you asked for them, and a key that isn't there is simply left out rather than filled in with `None` — so a field the sender explicitly nulled still shows up, and one that was never sent doesn't. Like everything else in Daisies, it never raises: a missing node, or a value that isn't a dict at all, plucks to an empty dict.
+Keys come back in the order you asked for them, and a key that isn't there is simply left out rather than filled in with `None` — so a field the sender explicitly nulled still shows up, and one that was never sent doesn't. A missing node, or a value without public fields, plucks to an empty dict. A missing source node raises in strict mode.
 
 ```python
 print(customer.pluck("id", "nickname").dict())  # {"id": 42} — "nickname" wasn't sent
 print(Chain({"nickname": None}).pluck("nickname").dict())  # {"nickname": None} — sent as null
 print(customer.missing.pluck("id").dict())  # {}
 ```
+
+Each skipped key notifies `on_missing` using its source bracket path, such as
+`customer['nickname']` for a node reached as `data.customer`. The projection
+still exists and its `.trace()` says `resolved`. Skipping a requested key counts
+as handling its absence, so strict mode allows it; an absent source node still
+raises. Present keys, including explicit `None`, do not notify the observer.
 
 The result is still a Chain, so you can keep navigating it or hand it straight to `.dict()` or `.json()`.
 

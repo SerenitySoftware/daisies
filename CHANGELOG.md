@@ -7,6 +7,11 @@
   without adding missing paths or notifying `on_missing`. Real keys and object
   attributes still win; bracket reads and other private names keep safe navigation.
 
+- Behavior change: `.pluck()` now reports each requested key that is absent to
+  `on_missing`, using its source bracket path such as `user['email']`. The
+  projection is unchanged: the key is still left out, `.trace()` still says
+  `resolved`, `.exists()` stays `True`, and strict mode does not raise.
+
 - Document that wrapped-value method calls return raw results and end safe
   navigation, with examples for rewrapping and explicit defaults.
 
