@@ -645,12 +645,12 @@ class Chain:
 
         try:
             if isdictlike(wrapped):
-                # Only keys the dot can actually spell. "jeffrey-epstein",
-                # "123", and "class" stay with the bracket form.
+                # Hard keywords use the trailing-underscore spelling;
+                # other keys still need to be valid dotted identifiers.
                 names.update(
-                    key
+                    key + "_" if keyword.iskeyword(key) else key
                     for key in wrapped.keys()
-                    if isinstance(key, str) and key.isidentifier() and not keyword.iskeyword(key)
+                    if isinstance(key, str) and key.isidentifier()
                 )
             elif self._exists and wrapped is not None:
                 names.update(dir(wrapped))
@@ -694,6 +694,10 @@ class Chain:
         read_failed = False
         if mapping:
             got = wrapped.get(name, _MISSING)
+            if got is _MISSING and name.endswith("_") and keyword.iskeyword(name[:-1]):
+                key = name[:-1]
+                got = wrapped.get(key, _MISSING)
+                step = f"[{key!r}]"
         elif self._exists and wrapped is not None:
             try:
                 got = getattr(wrapped, name, _MISSING)
