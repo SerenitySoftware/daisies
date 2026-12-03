@@ -301,7 +301,9 @@ Built-in `str`, `list`, `tuple`, `set`, `frozenset`, and `dict` coercions also r
 
 `.value(Decimal)` converts `float` values via `Decimal(str(value))` so JSON numbers like `19.99` become `Decimal('19.99')` instead of their binary floating-point expansion. `int`, `str`, and `Decimal` inputs keep `Decimal()` verbatim.
 
-`.value(datetime)` and `.value(date)` parse ISO 8601 strings via `datetime.fromisoformat()`, normalizing a trailing `Z`/`z` to `+00:00` (and taking `.date()` for `date`), so timestamps like `"2026-10-15T12:00:00Z"` work across all supported Python versions. Any other text or non-string value (such as an epoch number) counts as a conversion failure and falls back to `default`.
+`.value(datetime)` and `.value(date)` parse ISO 8601 strings via `datetime.fromisoformat()`, normalizing a trailing `Z`/`z` to `+00:00` (and taking `.date()` for `date`), so timestamps like `"2026-10-15T12:00:00Z"` work across all supported Python versions. Other invalid text or non-string values (such as epoch numbers) fall back to `default`, unless the value already matches the requested type.
+
+If a class conversion fails and the value already is an instance of that class, `.value(T)` returns the original object. This keeps dates, UUIDs, and dataclass instances from turning into defaults and reports no conversion failure, including in strict mode. Successful conversions still run: `.value(int)` on `True` returns `1`, and `.value(list)` still copies a list.
 
 Note that `default` is keyword-only: `.value(default="guest")` works, but a bare positional `.value("guest")` raises `TypeError`, because that slot is for the conversion function and a value you didn't mean to call is a bug worth hearing about.
 

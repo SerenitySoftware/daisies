@@ -1,10 +1,12 @@
 from collections import UserDict
-from datetime import date, datetime, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from types import MappingProxyType
 import copy
 import pickle
 import unittest
+from uuid import UUID
 
 from daisies import Chain, CoercionError, MissingPathError, on_missing, strict
 
@@ -299,6 +301,72 @@ class TestValueCoercionNeverRaises(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             Chain("42").value(broken, default=0)
+
+
+class TestValueAlreadyTyped(unittest.TestCase):
+    def test_failed_constructors_keep_typed_values_without_diagnostics(self):
+        @dataclass
+        class Money:
+            amount: int
+            currency: str
+
+        values = (
+            datetime(2026, 10, 23, 12, tzinfo=timezone.utc),
+            date(2026, 10, 23),
+            time(12, 30),
+            timedelta(days=2),
+            UUID("12345678-1234-5678-1234-567812345678"),
+            Money(10, "USD"),
+        )
+        for raw in values:
+            for strict_mode in (False, True):
+                with self.subTest(type=type(raw), strict=strict_mode):
+                    node = Chain({"item": raw}, strict=strict_mode).item
+                    seen = []
+                    with on_missing(seen.append):
+                        assert node.value(type(raw)) is raw
+                        assert node.value(type(raw), default="DEFAULT") is raw
+                    assert seen == []
+                    assert node.trace() == "item: resolved"
+
+    def test_successful_constructors_still_convert_and_copy(self):
+        assert type(Chain(True).value(int)) is int
+        assert Chain(True).value(int) == 1
+        for raw in ([1], {"a": 1}):
+            result = Chain(raw).value(type(raw))
+            assert result == raw
+            assert result is not raw
+
+    def test_subclass_instance_survives_failed_base_constructor(self):
+        class Timestamp(datetime):
+            pass
+
+        raw = Timestamp(2026, 10, 23)
+        assert Chain(raw).value(datetime) is raw
+
+    def test_success_clears_previous_conversion_failure(self):
+        raw = date(2026, 10, 23)
+        node = Chain(raw)
+        assert node.value(int) is None
+        assert "failed" in node.trace()
+        assert node.value(date) is raw
+        assert node.trace() == "<root>: resolved"
+
+    def test_failed_callable_is_not_a_type_fallback(self):
+        def convert(value):
+            raise TypeError("wrong shape")
+
+        with self.assertRaises(CoercionError):
+            Chain(date(2026, 10, 23), strict=True).value(convert)
+
+    def test_class_programming_errors_still_surface(self):
+        class Broken:
+            def __init__(self, value=None):
+                if value is not None:
+                    raise RuntimeError("boom")
+
+        with self.assertRaises(RuntimeError):
+            Chain(Broken()).value(Broken)
 
 
 class TestValueRejectsNonCallableType(unittest.TestCase):
@@ -857,6 +925,9 @@ class TestValueDatetimeAndDate(unittest.TestCase):
         for raw in non_strings:
             for target, label in ((datetime, "datetime"), (date, "date")):
                 with self.subTest(raw=raw, target=label):
+                    if isinstance(raw, target):
+                        assert Chain(raw, strict=True).value(target) is raw
+                        continue
                     node = Chain({"when": raw}).when
                     seen = []
                     with on_missing(seen.append):
