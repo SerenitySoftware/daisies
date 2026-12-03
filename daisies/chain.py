@@ -510,14 +510,14 @@ class Chain:
         self._use_as_data()
         return not self._exists
 
-    def fallback(self, fallback: Any) -> Chain:
-        """Use ``fallback`` only when this node is missing.
+    def fallback(self, fallback: Any, *, on_none: bool = False) -> Chain:
+        """Use ``fallback`` when missing, or also when null with ``on_none=True``.
 
         The fallback may be another :class:`Chain` or a plain value. The
         result always remains wrapped so navigation can continue.
         """
         self._use_as_data()
-        if self._exists:
+        if self._exists and not (on_none and self._wrapped is None):
             return self
 
         if isinstance(fallback, Chain):

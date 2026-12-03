@@ -2,6 +2,10 @@
 
 ## Unreleased — next minor release
 
+- `.fallback(other, on_none=True)` now skips explicit `None` values as well as
+  missing paths, keeping the result wrapped for further navigation. The default
+  still keeps explicit nulls; other resolved values always win.
+
 - Behavior change: `.value(datetime)` and `.value(date)` on a `str` now parse
   ISO 8601 strings via `datetime.fromisoformat()` (normalizing a trailing
   `Z`/`z` to `+00:00`, then `.date()` for `date`) instead of always falling

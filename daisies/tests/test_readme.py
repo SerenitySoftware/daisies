@@ -184,6 +184,13 @@ class TestReadmeExamples(unittest.TestCase):
         # ...while .value(default=...) still covers both, as the same section says.
         assert nulled.nickname.value(default="anon") == "anon"
 
+    def test_fallback_can_skip_explicit_nulls(self):
+        data = Chain({"user": {"email": None}, "contact": {"email": "ada@example.com"}})
+        email = data.user.email.fallback(data.contact.email, on_none=True).fallback("noreply@example.com", on_none=True)
+        assert email.value() == "ada@example.com"
+        order = Chain({"shipping": None, "billing": {"address": {"city": "Austin"}}})
+        assert order.shipping.fallback(order.billing, on_none=True).address.city.value() == "Austin"
+
     def test_tree_shape_inspector(self):
         data = Chain(
             {
