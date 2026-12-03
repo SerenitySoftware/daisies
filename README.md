@@ -498,7 +498,7 @@ missing parent still return `[]`, including in strict mode.
 
 For these absent dict keys only, `on_missing` waits until the node is used as data.
 It fires once per node, on the first `.value()` (including one with a default),
-`.json()`, `.dict()`, `.list()`, `.fallback()`, `.pluck()`, `.exists()`,
+`.json()`, `.dict()`, `.list()`, `.fallback()`, `.pluck()`, `.require()`, `.exists()`,
 `.is_missing()`, `.tree()`, further attribute or bracket navigation, iteration,
 membership, `len()`, `bool()`, hashing, equality, ordering, arithmetic, numeric
 conversion, or formatting. Navigation to the view node, calling it, `repr()`,
@@ -520,6 +520,25 @@ print(data.missing.is_missing())  # True
 (A key the sender set literally to `None` is still a value they sent, so it *exists*; only a key
 that never arrived is missing. `.value(default=...)` treats both as reasons to use its default —
 reach for `.exists()` or `.fallback()` when you need to tell the two apart.)
+
+### Usage: Requiring one field with `.require()`
+Use `.require()` when one field must exist and other fields may be absent:
+
+```python
+event = Chain({"type": "checkout.session.completed", "data": {"object": {"id": "cs_test"}}})
+event_type = event.type.require().value()  # "checkout.session.completed"
+session = event.data.object.require()
+session.id.value()                       # "cs_test"
+session.customer_details.name.value()    # None: still optional
+event.missing.require()                  # raises MissingPathError("missing: missing")
+```
+
+It returns the same resolved chain, so you can keep navigating or call
+`.pluck(...).json()`. A missing node raises `MissingPathError` with its exact
+`.trace()`, including the first failed hop. This checks presence only: explicit
+`None`, `False`, `0`, empty strings and empty containers pass. It does not change
+strict mode for the payload or later navigation. Use `.value(default=...)` for
+expected gaps. If a payload key is named `require`, read it with `["require"]`.
 
 ### Usage: Inspecting shape with `.tree()`
 When you're handed an unfamiliar payload, print its shape before writing any navigation. `.tree()` shows keys, value types, and list lengths — tuned for exploration rather than dumping every value — and uses the first element as a representative for lists of objects.
