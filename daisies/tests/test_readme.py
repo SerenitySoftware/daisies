@@ -1,5 +1,6 @@
 import unittest
 from collections import Counter
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import daisies
@@ -125,6 +126,10 @@ class TestReadmeExamples(unittest.TestCase):
         assert data.user.role.value(int, default=-1) == -1
         assert Chain({"amt": "n/a"}).amt.value(Decimal, default=Decimal("0")) == Decimal("0")
         assert Chain({"amt": 19.99}).amt.value(Decimal, default=Decimal("0")) == Decimal("19.99")
+        assert Chain({"ts": "2026-10-15T12:00:00Z"}).ts.value(datetime) == datetime(
+            2026, 10, 15, 12, 0, tzinfo=timezone.utc
+        )
+        assert Chain({"ts": "2026-10-15T12:00:00Z"}).ts.value(date) == date(2026, 10, 15)
         assert Chain({"name": {"first": "Ada"}}).name.value(str, default="") == ""
         assert Chain({"tags": "urgent"}).tags.value(list, default=[]) == []
         # `default` is keyword-only; a bare positional string is refused, not swallowed.

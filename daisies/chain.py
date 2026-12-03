@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields, is_dataclass
+from datetime import date, datetime
 from decimal import Decimal
 from difflib import get_close_matches
 from inspect import getattr_static, isbuiltin, ismethoddescriptor
@@ -62,6 +63,15 @@ def _matches_coercion_kind(type_: Callable[[Any], Any], wrapped: Any) -> bool:
     if type_ is dict:
         return isdictlike(wrapped)
     return True
+
+
+def _parse_iso_datetime(value: str) -> datetime:
+    if value.endswith(("Z", "z")):
+        parsed = datetime.fromisoformat(f"{value[:-1]}+00:00")
+        if parsed.tzinfo is None:
+            raise ValueError
+        return parsed
+    return datetime.fromisoformat(value)
 
 
 # The only key types json.dumps will take. Anything else raises TypeError, and
@@ -349,7 +359,11 @@ class Chain:
         Python's ``bool()``. Floats passed to ``value(Decimal)`` are converted
         via ``Decimal(str(value))`` so JSON numbers preserve their decimal
         representation instead of their binary float expansion, while ``int``,
-        ``str``, and ``Decimal`` inputs stay on the verbatim path. A ``type_``
+        ``str``, and ``Decimal`` inputs stay on the verbatim path. Strings
+        passed to ``value(datetime)`` or ``value(date)`` are parsed via
+        ``datetime.fromisoformat()`` after normalizing a trailing ``Z``/``z`` to
+        ``+00:00`` (taking ``.date()`` for ``date``); other text and non-string
+        inputs stay on the verbatim path. A ``type_``
         that is not callable at all is a bug in the calling code, not a shape
         the data arrived in, so it raises :class:`TypeError` — even for a
         missing node, and before strict mode gets a say.
@@ -375,6 +389,9 @@ class Chain:
                 return _BOOL_STRINGS[wrapped.strip().lower()]
             if type_ is Decimal and isinstance(wrapped, float):
                 return Decimal(str(wrapped))
+            if (type_ is datetime or type_ is date) and isinstance(wrapped, str):
+                parsed = _parse_iso_datetime(wrapped)
+                return parsed.date() if type_ is date else parsed
             if not _matches_coercion_kind(type_, wrapped):
                 raise TypeError
             return type_(wrapped)

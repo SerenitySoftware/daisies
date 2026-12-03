@@ -301,6 +301,8 @@ Built-in `str`, `list`, `tuple`, `set`, `frozenset`, and `dict` coercions also r
 
 `.value(Decimal)` converts `float` values via `Decimal(str(value))` so JSON numbers like `19.99` become `Decimal('19.99')` instead of their binary floating-point expansion. `int`, `str`, and `Decimal` inputs keep `Decimal()` verbatim.
 
+`.value(datetime)` and `.value(date)` parse ISO 8601 strings via `datetime.fromisoformat()`, normalizing a trailing `Z`/`z` to `+00:00` (and taking `.date()` for `date`), so timestamps like `"2026-10-15T12:00:00Z"` work across all supported Python versions. Any other text or non-string value (such as an epoch number) counts as a conversion failure and falls back to `default`.
+
 Note that `default` is keyword-only: `.value(default="guest")` works, but a bare positional `.value("guest")` raises `TypeError`, because that slot is for the conversion function and a value you didn't mean to call is a bug worth hearing about.
 
 A failed conversion also notifies `on_missing` with a separate label such as `user.age (int)`.

@@ -2,6 +2,12 @@
 
 ## Unreleased — next minor release
 
+- Behavior change: `.value(datetime)` and `.value(date)` on a `str` now parse
+  ISO 8601 strings via `datetime.fromisoformat()` (normalizing a trailing
+  `Z`/`z` to `+00:00`, then `.date()` for `date`) instead of always falling
+  back on `TypeError`. Unparseable strings and non-string inputs (such as
+  epoch numbers) stay coercion failures.
+
 - Behavior change: `.value(Decimal)` on a `float` now converts via
   `Decimal(str(value))` so JSON numbers such as `19.99` become
   `Decimal('19.99')` instead of their binary floating-point expansion.
