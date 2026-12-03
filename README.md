@@ -397,6 +397,12 @@ print(Chain({date(2026, 7, 9): 12}).json())  # '{"2026-07-09": 12}'
 
 Repairing keys uses an iterative walk, so deeply nested data does not consume Python's call stack during repair. The depth limits of `json.dumps` still apply. When `sort_keys=True` meets a dictionary with mixed key types (such as `int`, `str`, `bool`, or `None`), keys are sorted by their JSON-rendered names (`"true"`, `"false"`, `"null"`, `"1"`, …) rather than raising `TypeError`.
 
+Pass `allow_nan=False` when sending JSON to parsers that reject Python's bare `NaN`/`Infinity` tokens. Rather than raising `ValueError`, non-finite floats degrade to `null` as values and to their string form (`"nan"`, `"inf"`, `"-inf"`) as dictionary keys:
+
+```python
+print(Chain({"temp": float("nan"), "hi": float("inf")}).json(allow_nan=False))  # '{"temp": null, "hi": null}'
+```
+
 ### Usage: Trimming a payload with `.pluck()`
 Third-party payloads are usually much bigger than the part you're allowed to pass along. `.pluck()` picks out just the keys you name, so you can hand a trimmed, predictable object to the next system instead of forwarding whatever arrived:
 

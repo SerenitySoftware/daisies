@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from dataclasses import fields, is_dataclass
 from difflib import get_close_matches
 from inspect import getattr_static, isbuiltin, ismethoddescriptor
+from math import isfinite
 from threading import Lock
 from typing import Any, TypeVar, overload
 
@@ -405,7 +406,10 @@ class Chain:
         An explicit ``default=`` takes precedence over ``cls=``.
         A dict *key* of one of those types degrades
         the same way — see :func:`_json_safe`, which also covers data that
-        refers back to itself. Extra keyword arguments are forwarded to
+        refers back to itself. With ``allow_nan=False``, non-finite floats
+        (``NaN``, ``Infinity``, ``-Infinity``) degrade to ``null`` as values
+        and to their string form as dict keys rather than raising
+        ``ValueError``. Extra keyword arguments are forwarded to
         :func:`json.dumps`, so ``chain.json(indent=2, sort_keys=True)`` works.
         """
         self._fail_if_strict()
@@ -427,9 +431,10 @@ class Chain:
         try:
             return _json.dumps(self._wrapped, indent=indent, **kwargs)
         except (TypeError, ValueError):
-            # Three shapes refuse to serialize before `default=` ever gets a
+            # Four shapes refuse to serialize before `default=` ever gets a
             # look in: a key that isn't a string or number, mixed key types
-            # under `sort_keys=True`, and data that refers back to itself.
+            # under `sort_keys=True`, non-finite floats under
+            # `allow_nan=False`, and data that refers back to itself.
             # Repairing those and trying once more keeps the promise at the
             # door while costing the ordinary payload nothing.
             return _json.dumps(
@@ -973,7 +978,9 @@ def _json_key(key: Any, *, allow_nan: bool = True) -> str:
     Used on the repair path when ``sort_keys=True`` hits mixed key types that
     Python cannot compare directly. Matching ``json.dumps`` keeps ``True`` /
     ``False`` / ``None`` as ``"true"`` / ``"false"`` / ``"null"`` rather than
-    turning them into ``"True"`` / ``"False"`` / ``"None"``.
+    turning them into ``"True"`` / ``"False"`` / ``"None"``. When
+    ``allow_nan=False``, non-finite floats degrade to ``str(key)`` rather than
+    raising ``ValueError``.
     """
     if isinstance(key, str):
         return key
@@ -984,6 +991,8 @@ def _json_key(key: Any, *, allow_nan: bool = True) -> str:
     if isinstance(key, int):
         return str(key)
     if isinstance(key, float):
+        if not allow_nan and not isfinite(key):
+            return str(key)
         return _json.dumps(key, allow_nan=allow_nan)
     return str(key)
 
@@ -1001,12 +1010,14 @@ def _json_safe(
     isn't a string, number, bool, or ``None`` becomes its string form — the
     same degradation ``default=str`` already gives an unserializable *value*,
     so a ``date`` reads as ``"2026-07-09"`` on either side of the colon. When
-    ``stringify_keys`` is set (for ``sort_keys=True``), every dict key is
-    normalized via :func:`_json_key` so mixed key types can be sorted without
-    raising ``TypeError``; ``skipkeys=True`` still drops unsupported keys. A
-    container that contains itself becomes its string form too, rather than the
-    ``ValueError`` ``dumps`` raises for a circular reference; tracking only the
-    current ancestors leaves shared containers intact.
+    ``allow_nan=False``, a non-finite ``float`` value degrades to ``None``
+    (JSON ``null``) and a non-finite ``float`` dict key degrades to its string
+    form. When ``stringify_keys`` is set (for ``sort_keys=True``), every dict
+    key is normalized via :func:`_json_key` so mixed key types can be sorted
+    without raising ``TypeError``; ``skipkeys=True`` still drops unsupported
+    keys. A container that contains itself becomes its string form too, rather
+    than the ``ValueError`` ``dumps`` raises for a circular reference; tracking
+    only the current ancestors leaves shared containers intact.
 
     Everything else is passed straight through, so a caller's own ``default=``
     still sees exactly the values it would have seen.
@@ -1035,15 +1046,18 @@ def _json_safe(
             repaired = str(item)
         elif is_container:
             repaired = {} if isinstance(item, dict) else []
+        elif not allow_nan and isinstance(item, float) and not isfinite(item):
+            repaired = None
         else:
             repaired = item
 
         if isinstance(output, dict):
-            safe_key = (
-                _json_key(key, allow_nan=allow_nan)
-                if stringify_keys
-                else (key if isinstance(key, _JSON_KEY_TYPES) else str(key))
-            )
+            if stringify_keys:
+                safe_key = _json_key(key, allow_nan=allow_nan)
+            elif isinstance(key, _JSON_KEY_TYPES) and (allow_nan or not (isinstance(key, float) and not isfinite(key))):
+                safe_key = key
+            else:
+                safe_key = str(key)
             output[safe_key] = repaired
         else:
             output.append(repaired)

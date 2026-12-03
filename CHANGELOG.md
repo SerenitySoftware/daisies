@@ -2,6 +2,11 @@
 
 ## Unreleased — next minor release
 
+- `.json(allow_nan=False)` now honors the never-raise promise: non-finite floats
+  (`NaN`, `Infinity`, `-Infinity`) degrade to JSON `null` as values and to their
+  string form (`"nan"`, `"inf"`, `"-inf"`) as dict keys instead of raising
+  `ValueError`. Default `.json()` (`allow_nan=True`) output is unchanged.
+
 - Absent IPython display probes (`_ipython_*`, `_repr_*`) and Django callable
   flags (`do_not_call_in_templates`, `alters_data`) now raise `AttributeError`
   without adding missing paths or notifying `on_missing`. Real keys and object
