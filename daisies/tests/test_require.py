@@ -15,7 +15,9 @@ def test_missing_nodes_raise_the_trace_in_every_mode(mode, ambient):
         else:
             with pytest.raises(MissingPathError) as caught:
                 node.require()
-        assert str(caught.value) == node.trace()
+        msg = str(caught.value)
+        trace = node.trace()
+        assert msg == trace or msg.startswith(trace + " ")
 
 
 @pytest.mark.parametrize("raw", [None, False, 0, "", [], {}, "checkout.session.completed"])
@@ -78,7 +80,9 @@ def test_require_treats_deferred_methods_as_data_once(name):
         for _ in range(2):
             with pytest.raises(MissingPathError) as caught:
                 node.require()
-            assert str(caught.value) == node.trace()
+            msg = str(caught.value)
+            trace = node.trace()
+            assert msg == trace or msg.startswith(trace + " ")
         if name == "items":
             assert node()[0][0] == "id"
             assert node()[0][1].value() == 1
@@ -97,3 +101,23 @@ def test_require_checks_presence_even_after_a_failed_conversion():
     assert age.value(int) is None
     assert age.require() is age
     assert age.value() == "old"
+
+
+def test_require_includes_typo_hint():
+    data = Chain({"user": {"email": "a@b.c"}})
+    with pytest.raises(MissingPathError) as caught:
+        data.user.emial.require()
+    msg = str(caught.value)
+    assert "user.emial" in msg
+    assert "did you mean" in msg
+    assert "'email'" in msg
+
+
+def test_require_includes_parent_type_hint():
+    data = Chain({"rows": []})
+    with pytest.raises(MissingPathError) as caught:
+        data.rows[2].id.require()
+    msg = str(caught.value)
+    assert "rows[2]" in msg
+    assert "a list" in msg
+

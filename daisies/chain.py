@@ -524,7 +524,7 @@ class Chain:
         """
         self._use_as_data()
         if not self._exists:
-            raise MissingPathError(self.trace())
+            raise MissingPathError(self.trace() + self._missing_hint())
         return self
 
     def fallback(self, fallback: Any, *, on_none: bool = False) -> Chain:
