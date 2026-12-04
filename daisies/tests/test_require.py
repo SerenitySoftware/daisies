@@ -120,4 +120,3 @@ def test_require_includes_parent_type_hint():
     msg = str(caught.value)
     assert "rows[2]" in msg
     assert "a list" in msg
-
