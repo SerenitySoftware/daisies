@@ -8,9 +8,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields, is_dataclass
 from datetime import date, datetime, time
+from decimal import Decimal
 from difflib import get_close_matches
 from enum import Enum
 from inspect import getattr_static, isbuiltin, ismethoddescriptor
+from math import isfinite
+from numbers import Number
 from threading import Lock
 from typing import Any, TypeVar, overload
 
@@ -31,6 +34,47 @@ _UNSET = object()
 # (a NameError, a RecursionError) should still surface rather than quietly
 # turning into the default.
 _COERCION_FAILURES = (TypeError, ValueError, ArithmeticError, LookupError, AttributeError)
+
+# String tokens recognized by Chain.value(bool) after stripping whitespace and
+# lowercasing. Any other string is treated as a coercion failure instead of
+# silently returning True via Python's bool("false").
+_BOOL_STRINGS: dict[str, bool] = {
+    "true": True,
+    "1": True,
+    "yes": True,
+    "on": True,
+    "false": False,
+    "0": False,
+    "no": False,
+    "off": False,
+    "": False,
+}
+
+# Container and string coercions that would otherwise silently "succeed" on the
+# wrong shape (e.g. str({...}) -> Python repr, list("urgent") -> characters,
+# list({...}) -> keys, dict([("a", 1)]) -> mapping from a list).
+_SEQUENCE_COERCIONS = (list, tuple, set, frozenset)
+_BYTE_TYPES = (bytes, bytearray, memoryview)
+
+
+def _matches_coercion_kind(type_: Callable[[Any], Any], wrapped: Any) -> bool:
+    if type_ is str:
+        return not isnestable(wrapped) and not isinstance(wrapped, _BYTE_TYPES)
+    if any(type_ is candidate for candidate in _SEQUENCE_COERCIONS):
+        return islistlike(wrapped) and not isinstance(wrapped, _BYTE_TYPES)
+    if type_ is dict:
+        return isdictlike(wrapped)
+    return True
+
+
+def _parse_iso_datetime(value: str) -> datetime:
+    if value.endswith(("Z", "z")):
+        parsed = datetime.fromisoformat(f"{value[:-1]}+00:00")
+        if parsed.tzinfo is None:
+            raise ValueError
+        return parsed
+    return datetime.fromisoformat(value)
+
 
 # The only key types json.dumps will take. Anything else raises TypeError, and
 # its `default=` hook is never consulted for keys — see _json_safe.
@@ -60,7 +104,7 @@ _OBSERVER_LOCK = Lock()
 
 
 class MissingPathError(Exception):
-    """Raised in strict mode when a value that never resolved is unwrapped.
+    """Raised for a missing path by strict mode or :meth:`Chain.require`.
 
     The message includes :meth:`Chain.trace` and, when available, a nearby key
     or the parent type at the first failed hop.
@@ -248,7 +292,7 @@ class Chain:
 
     def _missing_hint(self) -> str:
         """Inspect only when raising; diagnostics must not break safe navigation."""
-        if self._missed_at is None:
+        if self._missed_at is None or self._missed_parent is None:
             return ""
         parent = self._missed_parent
         if not isdictlike(parent):
@@ -307,7 +351,24 @@ class Chain:
         the path suffixed by its conversion name, e.g. ``user.age (int)``.
         Without an explicit default, strict mode raises :class:`CoercionError`;
         otherwise it falls back. See :data:`_COERCION_FAILURES` for what counts
-        as a failure. A ``type_``
+        as a failure. Built-in ``str``, ``list``, ``tuple``, ``set``,
+        ``frozenset``, and ``dict`` coercions also reject mismatched container
+        kinds rather than returning a Python repr, string characters, or
+        mapping keys. Strings passed to ``value(bool)`` are matched
+        case-insensitively (ignoring surrounding whitespace) against
+        ``true``/``1``/``yes``/``on`` and ``false``/``0``/``no``/``off``/``""``;
+        any other text counts as a coercion failure, while non-strings keep
+        Python's ``bool()``. Floats passed to ``value(Decimal)`` are converted
+        via ``Decimal(str(value))`` so JSON numbers preserve their decimal
+        representation instead of their binary float expansion, while ``int``,
+        ``str``, and ``Decimal`` inputs stay on the verbatim path. Strings
+        passed to ``value(datetime)`` or ``value(date)`` are parsed via
+        ``datetime.fromisoformat()`` after normalizing a trailing ``Z``/``z`` to
+        ``+00:00`` (taking ``.date()`` for ``date``); other text and non-string
+        inputs stay on the verbatim path. If a class conversion fails but the
+        value is already an instance of that class, return it unchanged without
+        reporting a failure. Successful conversions still run normally.
+        A ``type_``
         that is not callable at all is a bug in the calling code, not a shape
         the data arrived in, so it raises :class:`TypeError` — even for a
         missing node, and before strict mode gets a say.
@@ -329,8 +390,19 @@ class Chain:
             return wrapped
         self._coercion_failed = None
         try:
+            if type_ is bool and isinstance(wrapped, str):
+                return _BOOL_STRINGS[wrapped.strip().lower()]
+            if type_ is Decimal and isinstance(wrapped, float):
+                return Decimal(str(wrapped))
+            if (type_ is datetime or type_ is date) and isinstance(wrapped, str):
+                parsed = _parse_iso_datetime(wrapped)
+                return parsed.date() if type_ is date else parsed
+            if not _matches_coercion_kind(type_, wrapped):
+                raise TypeError
             return type_(wrapped)
         except _COERCION_FAILURES:
+            if isinstance(type_, type) and isinstance(wrapped, type_):
+                return wrapped
             # Diagnostics must not introduce a new exception when a caller's
             # converter metadata or the value's repr cannot be read.
             try:
@@ -359,19 +431,52 @@ class Chain:
         ``"null"``. Dates and times use ISO format, sets become arrays, and
         enums use their values. Other unsupported values use their string
         form rather than raising ``TypeError``. Pass your own ``default=`` to
-        override these conversions. Unsupported dict keys keep their string
-        fallback — see :func:`_json_safe`, which also covers data that
-        refers back to itself. Extra keyword arguments are forwarded to
+        override these conversions. With ``cls=``, the encoder's ``default``
+        runs first; values it refuses with ``TypeError`` get the same
+        conversions. An explicit ``default=`` takes precedence over ``cls=``.
+        Unsupported dict keys keep their string fallback — see
+        :func:`_json_safe`, which also covers data that refers back to
+        itself. With ``allow_nan=False``, non-finite floats (``NaN``,
+        ``Infinity``, ``-Infinity``) degrade to ``null`` as values and to
+        their string form as dict keys rather than raising ``ValueError``.
+        Extra keyword arguments are forwarded to
         :func:`json.dumps`, so ``chain.json(indent=2, sort_keys=True)`` works.
         """
         self._fail_if_strict()
-        kwargs.setdefault("default", _json_default)
+        builtin_default = "default" not in kwargs
+        unwrap_defaults = False
+        if builtin_default:
+            encoder_cls = kwargs.get("cls")
+            if encoder_cls is None:
+                kwargs["default"] = _json_default
+                unwrap_defaults = True
+            else:
+                # Use the configured encoder instance so its default method
+                # can read options such as indent and ensure_ascii.
+                repair = {
+                    "stringify_keys": bool(kwargs.get("sort_keys")),
+                    "skipkeys": bool(kwargs.get("skipkeys")),
+                    "allow_nan": bool(kwargs.get("allow_nan", True)),
+                    "unwrap_defaults": True,
+                }
+
+                class FallbackEncoder(encoder_cls):
+                    def default(self, obj: Any) -> Any:
+                        try:
+                            return super().default(obj)
+                        except TypeError:
+                            # Converted containers may hold keys or cycles
+                            # the encoder would reject, so repair them too.
+                            return _json_safe(_json_default(obj), **repair)
+
+                kwargs["cls"] = FallbackEncoder
         try:
             return _json.dumps(self._wrapped, indent=indent, **kwargs)
         except (TypeError, ValueError):
-            # Three shapes refuse to serialize before `default=` ever gets a
+            # Four shapes refuse to serialize before `default=` ever gets a
             # look in: a key that isn't a string or number, mixed key types
-            # under `sort_keys=True`, and data that refers back to itself.
+            # under `sort_keys=True`, non-finite floats under
+            # `allow_nan=False`, and data that refers back to itself.
             # Repairing those and trying once more keeps the promise at the
             # door while costing the ordinary payload nothing.
             return _json.dumps(
@@ -380,7 +485,7 @@ class Chain:
                     stringify_keys=bool(kwargs.get("sort_keys")),
                     skipkeys=bool(kwargs.get("skipkeys")),
                     allow_nan=bool(kwargs.get("allow_nan", True)),
-                    unwrap_defaults=kwargs["default"] is _json_default,
+                    unwrap_defaults=unwrap_defaults,
                 ),
                 indent=indent,
                 **kwargs,
@@ -425,14 +530,25 @@ class Chain:
         self._use_as_data()
         return not self._exists
 
-    def fallback(self, fallback: Any) -> Chain:
-        """Use ``fallback`` only when this node is missing.
+    def require(self) -> Chain:
+        """Raise for a missing path; otherwise return this same node.
+
+        Checks presence only: explicit ``None`` and other falsy values pass.
+        Strictness stays unchanged, so later fields can still be optional.
+        """
+        self._use_as_data()
+        if not self._exists:
+            raise MissingPathError(self.trace() + self._missing_hint())
+        return self
+
+    def fallback(self, fallback: Any, *, on_none: bool = False) -> Chain:
+        """Use ``fallback`` when missing, or also when null with ``on_none=True``.
 
         The fallback may be another :class:`Chain` or a plain value. The
         result always remains wrapped so navigation can continue.
         """
         self._use_as_data()
-        if self._exists:
+        if self._exists and not (on_none and self._wrapped is None):
             return self
 
         if isinstance(fallback, Chain):
@@ -454,8 +570,10 @@ class Chain:
             {'id': 7, 'email': 'a@b.c'}
 
         Keys come back in the order you asked for them. A key that is absent is
-        skipped silently rather than filled in with ``None``, so a present-but-
-        null field stays distinguishable from one that was never sent. In
+        skipped rather than filled in with ``None``, so a present-but-null
+        field stays distinguishable from one that was never sent. Each skipped
+        key notifies ``on_missing`` with its bracket path off the source node.
+        The projection still resolves, including in strict mode. In
         keeping with the never-raise philosophy, a missing node or a value that
         has no public fields plucks to an empty dict — in a strict region, plucking
         off a hop that never resolved raises instead. The result stays wrapped,
@@ -468,10 +586,12 @@ class Chain:
             try:
                 if key in source:
                     picked[key] = source[key]
+                    continue
             except TypeError:
                 # An unhashable key can never be in a mapping. Skipping it keeps
                 # the promise that navigation never raises at the caller.
-                continue
+                pass
+            self._navigate(f"[{key!r}]", _MISSING)
 
         return self._navigate(f".pluck({', '.join(repr(key) for key in keys)})", picked)
 
@@ -486,18 +606,22 @@ class Chain:
 
         A node that resolved reports the path it walked instead, and an
         explicit ``None`` says so, so a key that is present but null stays
-        distinguishable from one that was never there. Tracing is pure
+        distinguishable from one that was never there. A failed hop past
+        ``None`` also names the null parent. Tracing is pure
         bookkeeping and never changes what navigation returns. On this same
         node, the last attempted conversion adds its failure until another
         conversion succeeds; navigation and bare reads leave the value intact.
         """
         path = _render_path(self._path)
+        null_parent = ""
+        if self._missed_at is not None and self._missed_parent is None:
+            null_parent = f" ({_render_path(self._missed_at[:-1])} is None)"
         if self._missed_at == self._path:
             # The very hop you asked for is the one that failed; naming it
             # twice would just pad the log line.
-            return f"{path}: missing"
+            return f"{path}: missing{null_parent}"
         if self._missed_at is not None:
-            return f"{path}: missing at {_render_path(self._missed_at)}"
+            return f"{path}: missing at {_render_path(self._missed_at)}{null_parent}"
         if self._wrapped is None:
             return f"{path}: resolved (None)"
         if self._coercion_failed is not None:
@@ -551,12 +675,12 @@ class Chain:
 
         try:
             if isdictlike(wrapped):
-                # Only keys the dot can actually spell. "jeffrey-epstein",
-                # "123", and "class" stay with the bracket form.
+                # Hard keywords use the trailing-underscore spelling;
+                # other keys still need to be valid dotted identifiers.
                 names.update(
-                    key
+                    key + "_" if keyword.iskeyword(key) else key
                     for key in wrapped.keys()
-                    if isinstance(key, str) and key.isidentifier() and not keyword.iskeyword(key)
+                    if isinstance(key, str) and key.isidentifier()
                 )
             elif self._exists and wrapped is not None:
                 names.update(dir(wrapped))
@@ -593,40 +717,48 @@ class Chain:
         if name.startswith("__") and name.endswith("__"):
             raise AttributeError(name)
 
-        self._use_as_data()
         wrapped = self._wrapped
         step = f".{name}"
-
-        if isdictlike(wrapped):
+        mapping = isdictlike(wrapped)
+        got = _MISSING
+        read_failed = False
+        if mapping:
             got = wrapped.get(name, _MISSING)
-            if got is not _MISSING:
-                # A data key wins over the keys()/values()/items() proxies, so
-                # `data.items[1]` still navigates a field literally named
-                # "items". Reach a shadowed proxy via the method call instead.
-                return self._navigate(step, got)
-            if name in ("keys", "values", "items"):
-                return self._navigate(step, _MISSING, view=(self, name))
-            return self._navigate(step, _MISSING)
-
-        if self._exists and wrapped is not None:
+            if got is _MISSING and name.endswith("_") and keyword.iskeyword(name[:-1]):
+                key = name[:-1]
+                got = wrapped.get(key, _MISSING)
+                step = f"[{key!r}]"
+        elif self._exists and wrapped is not None:
             try:
                 got = getattr(wrapped, name, _MISSING)
             except _COERCION_FAILURES:
                 # A property may fail while reading data of the wrong shape.
-                # Record that hop, including view names, as missing data.
-                return self._navigate(step, _MISSING)
-            if got is not _MISSING:
-                if isbuiltin(got):
-                    member = getattr_static(wrapped, name, None)
-                    # Builtin type methods are callable access, not fields.
-                    # Inspect without invoking descriptors again; stored
-                    # attributes and Python overrides still count as data.
-                    if ismethoddescriptor(member) or isinstance(member, staticmethod):
-                        return self._navigate(step, _MISSING, view=got)
-                # A real attribute wins over the keys()/values()/items()
-                # proxies just as a data key does above, so an object with a
-                # field named `items` navigates to the field.
-                return self._navigate(step, got)
+                read_failed = True
+
+        # Frameworks ask about these names to inspect callable/display behavior.
+        # Real data still wins; absent probes must not navigate or consume a
+        # deferred method node as data (which would itself notify the observer).
+        if got is _MISSING and (
+            name.startswith(("_ipython_", "_repr_")) or name in ("do_not_call_in_templates", "alters_data")
+        ):
+            raise AttributeError(name)
+
+        self._use_as_data()
+        if read_failed:
+            return self._navigate(step, _MISSING)
+        if got is not _MISSING:
+            if not mapping and isbuiltin(got):
+                member = getattr_static(wrapped, name, None)
+                # Builtin type methods are callable access, not fields.
+                # Inspect without invoking descriptors again; stored
+                # attributes and Python overrides still count as data.
+                if ismethoddescriptor(member) or isinstance(member, staticmethod):
+                    return self._navigate(step, _MISSING, view=got)
+            # Real keys and attributes win over the dict-view proxies.
+            return self._navigate(step, got)
+
+        if mapping and name in ("keys", "values", "items"):
+            return self._navigate(step, _MISSING, view=(self, name))
 
         # keys()/values()/items() stay null-tolerant off anything else: a
         # missing node, a None, or a value that has no such attribute answers
@@ -639,13 +771,22 @@ class Chain:
     def __getitem__(self, key: Any) -> Chain:
         self._use_as_data()
         item = _MISSING
-        if self._exists and (isdictlike(self._wrapped) or isiterable(self._wrapped)):
+        wrapped = self._wrapped
+        if self._exists and (isdictlike(wrapped) or isiterable(wrapped)):
             try:
-                item = self._wrapped[key]
+                item = wrapped[key]
             except _COERCION_FAILURES:
                 # Match property reads and value conversion: absorb data-shape
                 # failures, while errors such as RuntimeError still surface.
                 pass
+
+        if item is _MISSING and self._exists and isinstance(key, str) and wrapped is not None:
+            if not isinstance(wrapped, (str, Number)) and not isnestable(wrapped):
+                try:
+                    item = getattr(wrapped, key, _MISSING)
+                except _COERCION_FAILURES:
+                    # Match dotted property reads, including their error boundary.
+                    pass
 
         return self._navigate(f"[{key!r}]", item)
 
@@ -919,7 +1060,9 @@ def _json_key(key: Any, *, allow_nan: bool = True) -> str:
     Used on the repair path when ``sort_keys=True`` hits mixed key types that
     Python cannot compare directly. Matching ``json.dumps`` keeps ``True`` /
     ``False`` / ``None`` as ``"true"`` / ``"false"`` / ``"null"`` rather than
-    turning them into ``"True"`` / ``"False"`` / ``"None"``.
+    turning them into ``"True"`` / ``"False"`` / ``"None"``. When
+    ``allow_nan=False``, non-finite floats degrade to ``str(key)`` rather than
+    raising ``ValueError``.
     """
     if isinstance(key, str):
         return key
@@ -930,6 +1073,8 @@ def _json_key(key: Any, *, allow_nan: bool = True) -> str:
     if isinstance(key, int):
         return str(key)
     if isinstance(key, float):
+        if not allow_nan and not isfinite(key):
+            return str(key)
         return _json.dumps(key, allow_nan=allow_nan)
     return str(key)
 
@@ -947,12 +1092,14 @@ def _json_safe(
     Only the shapes ``dumps`` rejects outright are rewritten. A dict key that
     isn't a string, number, bool, or ``None`` becomes its string form, so a
     ``date`` reads as ``"2026-07-09"`` on either side of the colon. When
-    ``stringify_keys`` is set (for ``sort_keys=True``), every dict key is
-    normalized via :func:`_json_key` so mixed key types can be sorted without
-    raising ``TypeError``; ``skipkeys=True`` still drops unsupported keys. A
-    container that contains itself becomes its string form too, rather than the
-    ``ValueError`` ``dumps`` raises for a circular reference; tracking only the
-    current ancestors leaves shared containers intact.
+    ``allow_nan=False``, a non-finite ``float`` value degrades to ``None``
+    (JSON ``null``) and a non-finite ``float`` dict key degrades to its string
+    form. When ``stringify_keys`` is set (for ``sort_keys=True``), every dict
+    key is normalized via :func:`_json_key` so mixed key types can be sorted
+    without raising ``TypeError``; ``skipkeys=True`` still drops unsupported
+    keys. A container that contains itself becomes its string form too, rather
+    than the ``ValueError`` ``dumps`` raises for a circular reference; tracking
+    only the current ancestors leaves shared containers intact.
 
     When ``unwrap_defaults`` is set (the built-in :func:`_json_default` is in
     use), ``Enum`` members are unwrapped to their ``.value`` and ``set`` /
@@ -991,15 +1138,18 @@ def _json_safe(
             repaired = str(item)
         elif is_container:
             repaired = {} if isinstance(item, dict) else []
+        elif not allow_nan and isinstance(item, float) and not isfinite(item):
+            repaired = None
         else:
             repaired = item
 
         if isinstance(output, dict):
-            safe_key = (
-                _json_key(key, allow_nan=allow_nan)
-                if stringify_keys
-                else (key if isinstance(key, _JSON_KEY_TYPES) else str(key))
-            )
+            if stringify_keys:
+                safe_key = _json_key(key, allow_nan=allow_nan)
+            elif isinstance(key, _JSON_KEY_TYPES) and (allow_nan or not (isinstance(key, float) and not isfinite(key))):
+                safe_key = key
+            else:
+                safe_key = str(key)
             output[safe_key] = repaired
         else:
             output.append(repaired)

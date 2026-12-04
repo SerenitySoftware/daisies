@@ -27,7 +27,7 @@ def test_typo_hint_preserves_trace_and_first_failed_hop(brackets, ambient):
 
 @pytest.mark.parametrize(
     "value, suffix",
-    [([], "a list"), (None, "a NoneType"), (3, "an int"), ("text", "a str")],
+    [([], "a list"), (3, "an int"), ("text", "a str")],
 )
 def test_wrong_shape_names_original_parent(value, suffix):
     node = Chain({"users": value}, strict=True).users.name.child

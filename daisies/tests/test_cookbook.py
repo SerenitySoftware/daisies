@@ -1,6 +1,6 @@
 import unittest
 
-from daisies import Chain, tree
+from daisies import Chain, MissingPathError, tree
 
 
 class TestStripeWebhookRecipe(unittest.TestCase):
@@ -28,11 +28,18 @@ class TestStripeWebhookRecipe(unittest.TestCase):
         event = Chain(self.raw_event)
         session = event.data.object
 
-        assert event.type.value() == "checkout.session.completed"
+        assert event.type.require().value() == "checkout.session.completed"
         assert session.amount_total.value(int, default=0) == 2000
         assert session.customer_details.email.value() == "buyer@example.com"
         assert session.metadata.order_id.value() == "order_789"
         assert session.customer_details.name.value(default="(no name)") == "(no name)"
+        assert event.data.object.refund.reason.value() is None
+
+    def test_event_type_is_required_without_making_optional_fields_strict(self):
+        del self.raw_event["type"]
+        event = Chain(self.raw_event)
+        with self.assertRaisesRegex(MissingPathError, "^type: missing$"):
+            event.type.require().value()
         assert event.data.object.refund.reason.value() is None
 
 

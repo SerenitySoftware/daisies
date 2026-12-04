@@ -1,6 +1,65 @@
 # Changelog
 
-## Unreleased — next minor release
+## 0.5.0 — 2026-12-04
+
+- String bracket keys now read attributes on plain objects, so variable keys
+  work on dataclasses and SDK responses. Containers and scalars keep their
+  existing bracket behavior.
+
+- Failed navigation past an explicit `None` now names the null parent in
+  `.trace()` and strict errors, such as `user.address: missing (user is None)`.
+  `on_missing` still reports the failed child hop once.
+
+- `.require()` raises `MissingPathError` with the path's trace when a field is
+  absent and returns the same chain when present, including explicit `None`.
+  The error carries the same nearby-key and parent-type hints as strict mode,
+  such as `user.emial: missing (did you mean 'email'?)`.
+  Later navigation and optional fields keep their existing strictness.
+
+- `.fallback(other, on_none=True)` now skips explicit `None` values as well as
+  missing paths, keeping the result wrapped for further navigation. The default
+  still keeps explicit nulls; other resolved values always win.
+
+- Behavior change: `.value(datetime)` and `.value(date)` on a `str` now parse
+  ISO 8601 strings via `datetime.fromisoformat()` (normalizing a trailing
+  `Z`/`z` to `+00:00`, then `.date()` for `date`) instead of always falling
+  back on `TypeError`. Unparseable strings and non-string inputs (such as
+  epoch numbers) stay coercion failures.
+
+- Behavior change: `.value(Decimal)` on a `float` now converts via
+  `Decimal(str(value))` so JSON numbers such as `19.99` become
+  `Decimal('19.99')` instead of their binary floating-point expansion.
+  `int`, `str`, and `Decimal` inputs keep `Decimal()` verbatim.
+
+- `.json(allow_nan=False)` now honors the never-raise promise: non-finite floats
+  (`NaN`, `Infinity`, `-Infinity`) degrade to JSON `null` as values and to their
+  string form (`"nan"`, `"inf"`, `"-inf"`) as dict keys instead of raising
+  `ValueError`. Default `.json()` (`allow_nan=True`) output is unchanged.
+
+- Absent IPython display probes (`_ipython_*`, `_repr_*`) and Django callable
+  flags (`do_not_call_in_templates`, `alters_data`) now raise `AttributeError`
+  without adding missing paths or notifying `on_missing`. Real keys and object
+  attributes still win; bracket reads and other private names keep safe navigation.
+
+- Behavior change: `.pluck()` now reports each requested key that is absent to
+  `on_missing`, using its source bracket path such as `user['email']`. The
+  projection is unchanged: the key is still left out, `.trace()` still says
+  `resolved`, `.exists()` stays `True`, and strict mode does not raise.
+
+- Document that wrapped-value method calls return raw results and end safe
+  navigation, with examples for rewrapping and explicit defaults.
+
+- Behavior change: `.value(bool)` on a string now parses `"true"`, `"1"`,
+  `"yes"`, and `"on"` as `True` and `"false"`, `"0"`, `"no"`, `"off"`, and
+  `""` as `False` (case-insensitively, ignoring surrounding whitespace),
+  treating any other text as a coercion failure instead of returning `True`.
+  Non-strings keep Python's `bool()` behavior.
+
+- Behavior change: `.value(str)`, `.value(list)`/`.value(tuple)`/`.value(set)`/`.value(frozenset)`,
+  and `.value(dict)` now treat mismatched container kinds as coercion failures instead
+  of returning a Python repr, string characters, or mapping keys. They fall back to
+  `default` (or raise `CoercionError` in strict mode without a default) and report
+  to `on_missing` and `.trace()`.
 
 - Behavior change: a wrapped string now iterates as empty instead of yielding
   its characters, matching `.list()`; use `.value()` to iterate the characters.
