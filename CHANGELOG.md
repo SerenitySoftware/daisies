@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — next minor release
+## 0.5.0 — 2026-12-04
 
 - String bracket keys now read attributes on plain objects, so variable keys
   work on dataclasses and SDK responses. Containers and scalars keep their
