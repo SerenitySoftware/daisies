@@ -81,7 +81,7 @@ def test_items_only_object_keeps_real_fields_methods_and_missing_paths():
         assert missing.trace() == "order.absent.child: missing at order.absent"
         with pytest.raises(MissingPathError, match="order.absent.child: missing at order.absent"):
             missing.value()
-    assert seen == ["order.absent"]
+    assert seen == ["order['total']", "order.absent"]
     assert Chain(Order()).absent.value() is None
     assert Chain(Order()).absent.items() == []
     with pytest.raises(AssertionError, match="ordinary items method was called"):

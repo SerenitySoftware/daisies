@@ -1,5 +1,6 @@
 import unittest
 from collections import Counter
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import daisies
@@ -124,6 +125,11 @@ class TestReadmeExamples(unittest.TestCase):
         assert data.user.missing.value(int, default=0) == 0
         assert data.user.role.value(int, default=-1) == -1
         assert Chain({"amt": "n/a"}).amt.value(Decimal, default=Decimal("0")) == Decimal("0")
+        assert Chain({"amt": 19.99}).amt.value(Decimal, default=Decimal("0")) == Decimal("19.99")
+        assert Chain({"ts": "2026-10-15T12:00:00Z"}).ts.value(datetime) == datetime(
+            2026, 10, 15, 12, 0, tzinfo=timezone.utc
+        )
+        assert Chain({"ts": "2026-10-15T12:00:00Z"}).ts.value(date) == date(2026, 10, 15)
         assert Chain({"name": {"first": "Ada"}}).name.value(str, default="") == ""
         assert Chain({"tags": "urgent"}).tags.value(list, default=[]) == []
         # `default` is keyword-only; a bare positional string is refused, not swallowed.
@@ -152,6 +158,9 @@ class TestReadmeExamples(unittest.TestCase):
 
         assert Chain({date(2026, 7, 9): 12}).json() == '{"2026-07-09": 12}'
 
+    def test_json_allow_nan_false_degrades_nonfinite_floats(self):
+        assert Chain({"temp": float("nan"), "hi": float("inf")}).json(allow_nan=False) == '{"temp": null, "hi": null}'
+
     def test_dict_views(self):
         settings = Chain({"user": {"theme": "dark", "lang": "en"}})
         assert settings.user.keys() == ["theme", "lang"]
@@ -174,6 +183,13 @@ class TestReadmeExamples(unittest.TestCase):
         assert nulled.nickname.is_missing() is False
         # ...while .value(default=...) still covers both, as the same section says.
         assert nulled.nickname.value(default="anon") == "anon"
+
+    def test_fallback_can_skip_explicit_nulls(self):
+        data = Chain({"user": {"email": None}, "contact": {"email": "ada@example.com"}})
+        email = data.user.email.fallback(data.contact.email, on_none=True).fallback("noreply@example.com", on_none=True)
+        assert email.value() == "ada@example.com"
+        order = Chain({"shipping": None, "billing": {"address": {"city": "Austin"}}})
+        assert order.shipping.fallback(order.billing, on_none=True).address.city.value() == "Austin"
 
     def test_tree_shape_inspector(self):
         data = Chain(

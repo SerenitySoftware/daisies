@@ -1,9 +1,12 @@
 from collections import UserDict
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from types import MappingProxyType
 import copy
 import pickle
 import unittest
+from uuid import UUID
 
 from daisies import Chain, CoercionError, MissingPathError, on_missing, strict
 
@@ -298,6 +301,72 @@ class TestValueCoercionNeverRaises(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             Chain("42").value(broken, default=0)
+
+
+class TestValueAlreadyTyped(unittest.TestCase):
+    def test_failed_constructors_keep_typed_values_without_diagnostics(self):
+        @dataclass
+        class Money:
+            amount: int
+            currency: str
+
+        values = (
+            datetime(2026, 10, 23, 12, tzinfo=timezone.utc),
+            date(2026, 10, 23),
+            time(12, 30),
+            timedelta(days=2),
+            UUID("12345678-1234-5678-1234-567812345678"),
+            Money(10, "USD"),
+        )
+        for raw in values:
+            for strict_mode in (False, True):
+                with self.subTest(type=type(raw), strict=strict_mode):
+                    node = Chain({"item": raw}, strict=strict_mode).item
+                    seen = []
+                    with on_missing(seen.append):
+                        assert node.value(type(raw)) is raw
+                        assert node.value(type(raw), default="DEFAULT") is raw
+                    assert seen == []
+                    assert node.trace() == "item: resolved"
+
+    def test_successful_constructors_still_convert_and_copy(self):
+        assert type(Chain(True).value(int)) is int
+        assert Chain(True).value(int) == 1
+        for raw in ([1], {"a": 1}):
+            result = Chain(raw).value(type(raw))
+            assert result == raw
+            assert result is not raw
+
+    def test_subclass_instance_survives_failed_base_constructor(self):
+        class Timestamp(datetime):
+            pass
+
+        raw = Timestamp(2026, 10, 23)
+        assert Chain(raw).value(datetime) is raw
+
+    def test_success_clears_previous_conversion_failure(self):
+        raw = date(2026, 10, 23)
+        node = Chain(raw)
+        assert node.value(int) is None
+        assert "failed" in node.trace()
+        assert node.value(date) is raw
+        assert node.trace() == "<root>: resolved"
+
+    def test_failed_callable_is_not_a_type_fallback(self):
+        def convert(value):
+            raise TypeError("wrong shape")
+
+        with self.assertRaises(CoercionError):
+            Chain(date(2026, 10, 23), strict=True).value(convert)
+
+    def test_class_programming_errors_still_surface(self):
+        class Broken:
+            def __init__(self, value=None):
+                if value is not None:
+                    raise RuntimeError("boom")
+
+        with self.assertRaises(RuntimeError):
+            Chain(Broken()).value(Broken)
 
 
 class TestValueRejectsNonCallableType(unittest.TestCase):
@@ -686,6 +755,224 @@ class TestValueContainerKindCoercion(unittest.TestCase):
 
         assert Chain({"a": 1}).value(WeirdEqCallable()) == "ok:{'a': 1}"
         assert Chain("hello").value(str.upper) == "HELLO"
+
+
+class TestValueDecimalFloatCoercion(unittest.TestCase):
+    """`.value(Decimal)` on a float uses `Decimal(str(x))` instead of binary expansion."""
+
+    def test_float_coerces_via_shortest_decimal_string(self):
+        cases = [
+            (19.99, Decimal("19.99")),
+            (0.1, Decimal("0.1")),
+            (0.2, Decimal("0.2")),
+            (0.3, Decimal("0.3")),
+            (-12.34, Decimal("-12.34")),
+            (0.0, Decimal("0.0")),
+            (1e-7, Decimal("1e-07")),
+            (1e20, Decimal("1e+20")),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                result = Chain({"amount": raw}).amount.value(Decimal, default=Decimal("0"))
+                assert result == expected
+                assert str(result) == str(expected)
+
+    def test_json_number_amount_sums_and_serializes_cleanly(self):
+        import json
+
+        inv = Chain(json.loads('{"amount": 19.99}'))
+        amount = inv.amount.value(Decimal, default=Decimal("0"))
+        assert amount == Decimal("19.99")
+        assert sum(amount for _ in range(10)) == Decimal("199.90")
+        assert Chain({"amount": amount}).json() == '{"amount": "19.99"}'
+
+    def test_special_floats_convert_via_str(self):
+        inf_val = Chain(float("inf")).value(Decimal)
+        neg_inf_val = Chain(float("-inf")).value(Decimal)
+        nan_val = Chain(float("nan")).value(Decimal)
+        neg_zero_val = Chain(-0.0).value(Decimal)
+        assert inf_val.is_infinite() and inf_val > 0
+        assert neg_inf_val.is_infinite() and neg_inf_val < 0
+        assert nan_val.is_nan()
+        assert neg_zero_val == Decimal("0") and neg_zero_val.is_signed()
+
+    def test_non_float_inputs_stay_on_verbatim_path(self):
+        assert Chain(19).value(Decimal) == Decimal(19)
+        assert str(Chain(19).value(Decimal)) == "19"
+        assert Chain("19.99").value(Decimal) == Decimal("19.99")
+        assert str(Chain("19.90").value(Decimal)) == "19.90"
+        assert str(Chain(Decimal("19.90")).value(Decimal)) == "19.90"
+        assert Chain(True).value(Decimal) == Decimal(1)
+
+    def test_strict_mode_and_diagnostics_on_float(self):
+        inv = Chain({"amount": 19.99}, strict=True)
+        node = inv.amount
+        seen = []
+        with on_missing(seen.append):
+            assert node.value(Decimal) == Decimal("19.99")
+        assert seen == []
+        assert node.trace() == "amount: resolved"
+
+    def test_missing_none_and_invalid_inputs_unchanged(self):
+        assert Chain({"amount": None}).amount.value(Decimal, default=Decimal("0")) == Decimal("0")
+        assert Chain({}).amount.value(Decimal, default=Decimal("0")) == Decimal("0")
+        assert Chain({"amount": "abc"}).amount.value(Decimal, default=Decimal("0")) == Decimal("0")
+        assert Chain({"amount": {}}).amount.value(Decimal, default=Decimal("0")) == Decimal("0")
+
+        with self.assertRaises(MissingPathError):
+            Chain({}, strict=True).amount.value(Decimal)
+
+        bad = Chain({"amount": "abc"}, strict=True).amount
+        with self.assertRaises(CoercionError) as caught:
+            bad.value(Decimal)
+        assert str(caught.exception) == "amount: resolved, but Decimal('abc') failed"
+
+    def test_float_subclass_with_unparseable_str_falls_back(self):
+        class WeirdFloat(float):
+            def __str__(self) -> str:
+                return "not-a-decimal"
+
+        node = Chain({"amount": WeirdFloat(1.5)}).amount
+        seen = []
+        with on_missing(seen.append):
+            assert node.value(Decimal, default=Decimal("0")) == Decimal("0")
+        assert seen == ["amount (Decimal)"]
+        assert node.trace() == "amount: resolved, but Decimal(1.5) failed"
+
+    def test_custom_callable_and_decimal_subclass_are_untouched(self):
+        class SubDecimal(Decimal):
+            pass
+
+        # Identity check: only exact `Decimal` gets the float-via-str special case.
+        assert Chain(19.99).value(lambda v: Decimal(v)) == Decimal(19.99)
+        assert Chain(19.99).value(SubDecimal) == SubDecimal(19.99)
+
+
+class TestValueDatetimeAndDate(unittest.TestCase):
+    """`.value(datetime)` and `.value(date)` parse ISO 8601 strings."""
+
+    def test_datetime_parses_iso_strings_including_z_suffix(self):
+        utc_expected = datetime(2026, 10, 15, 12, 0, tzinfo=timezone.utc)
+        assert Chain({"created_at": "2026-10-15T12:00:00Z"}).created_at.value(datetime) == utc_expected
+        assert Chain({"created_at": "2026-10-15T12:00:00z"}).created_at.value(datetime) == utc_expected
+        assert Chain({"created_at": "2026-10-15T12:00:00+00:00"}).created_at.value(datetime) == utc_expected
+        assert Chain("2026-10-15T12:00:00.123456Z").value(datetime) == datetime(
+            2026, 10, 15, 12, 0, 0, 123456, tzinfo=timezone.utc
+        )
+        assert Chain("2026-10-15T12:00:00+02:00").value(datetime) == datetime(
+            2026, 10, 15, 12, 0, tzinfo=timezone(timedelta(hours=2))
+        )
+        assert Chain("2026-10-15T12:00:00").value(datetime) == datetime(2026, 10, 15, 12, 0)
+        assert Chain("2026-10-15 12:00:00").value(datetime) == datetime(2026, 10, 15, 12, 0)
+        assert Chain("2026-10-15").value(datetime) == datetime(2026, 10, 15, 0, 0)
+
+    def test_date_parses_iso_date_and_datetime_strings(self):
+        expected = date(2026, 10, 15)
+        for raw in (
+            "2026-10-15",
+            "2026-10-15T12:00:00Z",
+            "2026-10-15T12:00:00z",
+            "2026-10-15T23:30:00+02:00",
+            "2026-10-15 00:00:00",
+        ):
+            with self.subTest(raw=raw):
+                result = Chain({"born_on": raw}).born_on.value(date)
+                assert result == expected
+                assert type(result) is date
+
+    def test_strict_mode_and_diagnostics_on_valid_iso_strings(self):
+        data = Chain({"created_at": "2026-10-15T12:00:00Z", "born_on": "2026-10-15"}, strict=True)
+        dt_node = data.created_at
+        d_node = data.born_on
+        seen = []
+        with on_missing(seen.append):
+            assert dt_node.value(datetime) == datetime(2026, 10, 15, 12, 0, tzinfo=timezone.utc)
+            assert d_node.value(date) == date(2026, 10, 15)
+        assert seen == []
+        assert dt_node.trace() == "created_at: resolved"
+        assert d_node.trace() == "born_on: resolved"
+
+    def test_invalid_strings_fall_back_and_report_diagnostics(self):
+        sentinel = object()
+        for raw in ("", "not-a-date", "2026-13-45", "2026-10-15Z", "10/15/2026", "Z", "z", " 2026-10-15 "):
+            for target, label in ((datetime, "datetime"), (date, "date")):
+                with self.subTest(raw=raw, target=label):
+                    node = Chain({"when": raw}).when
+                    seen = []
+                    with on_missing(seen.append):
+                        assert node.value(target) is None
+                        assert node.value(target, default=sentinel) is sentinel
+                    assert seen == [f"when ({label})", f"when ({label})"]
+                    assert node.trace() == f"when: resolved, but {label}({raw!r}) failed"
+
+                    strict_node = Chain({"when": raw}, strict=True).when
+                    with self.assertRaises(CoercionError) as caught:
+                        strict_node.value(target)
+                    assert str(caught.exception) == f"when: resolved, but {label}({raw!r}) failed"
+
+    def test_non_strings_keep_verbatim_path(self):
+        sentinel = object()
+        non_strings = (
+            1760529600,
+            1760529600.0,
+            {"year": 2026},
+            [2026, 10, 15],
+            True,
+            b"2026-10-15",
+            datetime(2026, 10, 15, 12, 0, tzinfo=timezone.utc),
+            date(2026, 10, 15),
+        )
+        for raw in non_strings:
+            for target, label in ((datetime, "datetime"), (date, "date")):
+                with self.subTest(raw=raw, target=label):
+                    if isinstance(raw, target):
+                        assert Chain(raw, strict=True).value(target) is raw
+                        continue
+                    node = Chain({"when": raw}).when
+                    seen = []
+                    with on_missing(seen.append):
+                        assert node.value(target, default=sentinel) is sentinel
+                    assert seen == [f"when ({label})"]
+                    assert node.trace() == f"when: resolved, but {label}({raw!r}) failed"
+
+                    strict_node = Chain({"when": raw}, strict=True).when
+                    with self.assertRaises(CoercionError):
+                        strict_node.value(target)
+
+    def test_missing_and_none_inputs_unchanged(self):
+        fallback_dt = datetime(2000, 1, 1, tzinfo=timezone.utc)
+        fallback_d = date(2000, 1, 1)
+        assert Chain({"when": None}).when.value(datetime, default=fallback_dt) == fallback_dt
+        assert Chain({}).when.value(datetime, default=fallback_dt) == fallback_dt
+        assert Chain({"when": None}).when.value(date, default=fallback_d) == fallback_d
+        assert Chain({}).when.value(date, default=fallback_d) == fallback_d
+
+        with self.assertRaises(MissingPathError):
+            Chain({}, strict=True).when.value(datetime)
+        with self.assertRaises(MissingPathError):
+            Chain({}, strict=True).when.value(date)
+
+    def test_str_subclass_is_parsed(self):
+        class IsoStr(str):
+            pass
+
+        assert Chain(IsoStr("2026-10-15T12:00:00Z")).value(datetime) == datetime(
+            2026, 10, 15, 12, 0, tzinfo=timezone.utc
+        )
+        assert Chain(IsoStr("2026-10-15")).value(date) == date(2026, 10, 15)
+
+    def test_custom_callables_and_subclasses_are_untouched(self):
+        class SubDateTime(datetime):
+            pass
+
+        class SubDate(date):
+            pass
+
+        sentinel = object()
+        # Identity check: subclasses keep verbatim call behavior (TypeError -> fallback).
+        assert Chain("2026-10-15T12:00:00Z").value(SubDateTime, default=sentinel) is sentinel
+        assert Chain("2026-10-15").value(SubDate, default=sentinel) is sentinel
+        assert Chain("2026-10-15").value(lambda v: f"raw:{v}") == "raw:2026-10-15"
 
 
 class TestValueDoesNotShadowDictAccess(unittest.TestCase):

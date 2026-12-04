@@ -299,6 +299,12 @@ Built-in `str`, `list`, `tuple`, `set`, `frozenset`, and `dict` coercions also r
 
 `.value(bool)` also handles stringly-typed booleans: `"true"`, `"1"`, `"yes"`, and `"on"` coerce to `True`, while `"false"`, `"0"`, `"no"`, `"off"`, and `""` coerce to `False` (case-insensitively, ignoring surrounding whitespace). Any other text counts as a conversion failure and falls back to `default` (or raises `CoercionError` in strict mode without a default). Non-string values keep Python's `bool()` rules.
 
+`.value(Decimal)` converts `float` values via `Decimal(str(value))` so JSON numbers like `19.99` become `Decimal('19.99')` instead of their binary floating-point expansion. `int`, `str`, and `Decimal` inputs keep `Decimal()` verbatim.
+
+`.value(datetime)` and `.value(date)` parse ISO 8601 strings via `datetime.fromisoformat()`, normalizing a trailing `Z`/`z` to `+00:00` (and taking `.date()` for `date`), so timestamps like `"2026-10-15T12:00:00Z"` work across all supported Python versions. Other invalid text or non-string values (such as epoch numbers) fall back to `default`, unless the value already matches the requested type.
+
+If a class conversion fails and the value already is an instance of that class, `.value(T)` returns the original object. This keeps dates, UUIDs, and dataclass instances from turning into defaults and reports no conversion failure, including in strict mode. Successful conversions still run: `.value(int)` on `True` returns `1`, and `.value(list)` still copies a list.
+
 Note that `default` is keyword-only: `.value(default="guest")` works, but a bare positional `.value("guest")` raises `TypeError`, because that slot is for the conversion function and a value you didn't mean to call is a bug worth hearing about.
 
 A failed conversion also notifies `on_missing` with a separate label such as `user.age (int)`.
@@ -342,6 +348,17 @@ print(data.user.nickname.fallback("anonymous").value())  # None
 ```
 
 `.value(default=...)` continues to treat both missing values and explicit `None` as reasons to use its terminal default. Use `.fallback()` when the distinction matters.
+
+Pass `on_none=True` to also replace an explicit `None` and keep navigating. Other values, including `0`, `False`, and empty containers, still win. The default is `on_none=False`, which keeps explicit nulls. Set the option on each fallback that should skip a null source:
+
+```python
+data = Chain({"user": {"email": None}, "contact": {"email": "ada@example.com"}})
+email = data.user.email.fallback(data.contact.email, on_none=True).fallback("noreply@example.com", on_none=True)
+print(email.value())  # "ada@example.com"
+
+order = Chain({"shipping": None, "billing": {"address": {"city": "Austin"}}})
+print(order.shipping.fallback(order.billing, on_none=True).address.city.value())  # "Austin"
+```
 
 ### Usage: Getting data back out with `.json()`, `.dict()`, and `.list()`
 Once you've navigated to the part of a payload you care about, you usually want to send it back out — re-serialize it for another API, log it, cache it, or hand it to a template. Daisies gives you three unwrapping methods so you never have to reach for `json.dumps(...)` or the private `._wrapped` attribute.
@@ -397,6 +414,12 @@ print(Chain({date(2026, 7, 9): 12}).json())  # '{"2026-07-09": 12}'
 
 Repairing keys uses an iterative walk, so deeply nested data does not consume Python's call stack during repair. The depth limits of `json.dumps` still apply. When `sort_keys=True` meets a dictionary with mixed key types (such as `int`, `str`, `bool`, or `None`), keys are sorted by their JSON-rendered names (`"true"`, `"false"`, `"null"`, `"1"`, …) rather than raising `TypeError`.
 
+Pass `allow_nan=False` when sending JSON to parsers that reject Python's bare `NaN`/`Infinity` tokens. Rather than raising `ValueError`, non-finite floats degrade to `null` as values and to their string form (`"nan"`, `"inf"`, `"-inf"`) as dictionary keys:
+
+```python
+print(Chain({"temp": float("nan"), "hi": float("inf")}).json(allow_nan=False))  # '{"temp": null, "hi": null}'
+```
+
 ### Usage: Trimming a payload with `.pluck()`
 Third-party payloads are usually much bigger than the part you're allowed to pass along. `.pluck()` picks out just the keys you name, so you can hand a trimmed, predictable object to the next system instead of forwarding whatever arrived:
 
@@ -412,13 +435,19 @@ print(customer.pluck("id", "email").dict())  # {"id": 42, "email": "ada@example.
 print(customer.pluck("id", "email").json())  # '{"id": 42, "email": "ada@example.com"}'
 ```
 
-Keys come back in the order you asked for them, and a key that isn't there is simply left out rather than filled in with `None` — so a field the sender explicitly nulled still shows up, and one that was never sent doesn't. Like everything else in Daisies, it never raises: a missing node, or a value that isn't a dict at all, plucks to an empty dict.
+Keys come back in the order you asked for them, and a key that isn't there is simply left out rather than filled in with `None` — so a field the sender explicitly nulled still shows up, and one that was never sent doesn't. A missing node, or a value without public fields, plucks to an empty dict. A missing source node raises in strict mode.
 
 ```python
 print(customer.pluck("id", "nickname").dict())  # {"id": 42} — "nickname" wasn't sent
 print(Chain({"nickname": None}).pluck("nickname").dict())  # {"nickname": None} — sent as null
 print(customer.missing.pluck("id").dict())  # {}
 ```
+
+Each skipped key notifies `on_missing` using its source bracket path, such as
+`customer['nickname']` for a node reached as `data.customer`. The projection
+still exists and its `.trace()` says `resolved`. Skipping a requested key counts
+as handling its absence, so strict mode allows it; an absent source node still
+raises. Present keys, including explicit `None`, do not notify the observer.
 
 The result is still a Chain, so you can keep navigating it or hand it straight to `.dict()` or `.json()`.
 
@@ -469,7 +498,7 @@ missing parent still return `[]`, including in strict mode.
 
 For these absent dict keys only, `on_missing` waits until the node is used as data.
 It fires once per node, on the first `.value()` (including one with a default),
-`.json()`, `.dict()`, `.list()`, `.fallback()`, `.pluck()`, `.exists()`,
+`.json()`, `.dict()`, `.list()`, `.fallback()`, `.pluck()`, `.require()`, `.exists()`,
 `.is_missing()`, `.tree()`, further attribute or bracket navigation, iteration,
 membership, `len()`, `bool()`, hashing, equality, ordering, arithmetic, numeric
 conversion, or formatting. Navigation to the view node, calling it, `repr()`,
@@ -491,6 +520,25 @@ print(data.missing.is_missing())  # True
 (A key the sender set literally to `None` is still a value they sent, so it *exists*; only a key
 that never arrived is missing. `.value(default=...)` treats both as reasons to use its default —
 reach for `.exists()` or `.fallback()` when you need to tell the two apart.)
+
+### Usage: Requiring one field with `.require()`
+Use `.require()` when one field must exist and other fields may be absent:
+
+```python
+event = Chain({"type": "checkout.session.completed", "data": {"object": {"id": "cs_test"}}})
+event_type = event.type.require().value()  # "checkout.session.completed"
+session = event.data.object.require()
+session.id.value()                       # "cs_test"
+session.customer_details.name.value()    # None: still optional
+event.missing.require()                  # raises MissingPathError("missing: missing")
+```
+
+It returns the same resolved chain, so you can keep navigating or call
+`.pluck(...).json()`. A missing node raises `MissingPathError` with its exact
+`.trace()`, including the first failed hop. This checks presence only: explicit
+`None`, `False`, `0`, empty strings and empty containers pass. It does not change
+strict mode for the payload or later navigation. Use `.value(default=...)` for
+expected gaps. If a payload key is named `require`, read it with `["require"]`.
 
 ### Usage: Inspecting shape with `.tree()`
 When you're handed an unfamiliar payload, print its shape before writing any navigation. `.tree()` shows keys, value types, and list lengths — tuned for exploration rather than dumping every value — and uses the first element as a representative for lists of objects.
@@ -515,7 +563,7 @@ Objects with public data fields show their type name and field structure,
 including nested objects and objects inside lists. Iterable models show their
 fields before their iteration shape. The same depth and item limits apply.
 
-Tab completion knows the payload too: in the Python REPL, IPython, or Jupyter, typing `data.user.` and pressing Tab offers the keys of `user` (and an object's attributes) alongside Daisies' own methods. Keys you can't write after a dot, like `"jeffrey-epstein"` or `"class"`, are left out — reach those with square brackets.
+Tab completion knows the payload too: in the Python REPL, IPython, or Jupyter, typing `data.user.` and pressing Tab offers the keys of `user` (and an object's attributes) alongside Daisies' own methods. Python keyword keys appear with a trailing underscore, such as `class_`. Other keys you can't write after a dot, like `"jeffrey-epstein"`, are left out — reach those with square brackets.
 
 ### Usage: Explaining an empty result with `.trace()`
 Safe navigation has one blind spot: when a chain comes back `None`, it won't tell you *why*. Did the field move? Did the vendor stop sending it? Did you just typo a key? `.trace()` answers that in one line you can drop straight into a log.
@@ -541,6 +589,15 @@ data = Chain({
 
 print(data.user.nickname.trace())  # "user.nickname: resolved (None)"
 print(data.user.absent.trace())    # "user.absent: missing"
+```
+
+Navigating past an explicit `None` names that parent, while keeping the failed
+child hop in the path:
+
+```python
+data = Chain({"user": None})
+print(data.user.address.trace())       # "user.address: missing (user is None)"
+print(data.user.address.city.trace())  # "user.address.city: missing at user.address (user is None)"
 ```
 
 Indexes and bracket lookups read the way you wrote them, including inside a loop, so a bad row in a batch names itself:
@@ -585,12 +642,21 @@ print(misses)  # Counter({'users[0].email': 1, 'users[1].email': 1})
 
 Only the *first* failure in a chain fires. `data.user.address.city` with no `address` reports `user.address` once, not three misses for one absent field — you get the field that actually vanished, not the fallout.
 
+Absent framework probes raise `AttributeError` without recording a missing path:
+names starting with `_ipython_` or `_repr_`, plus Django's
+`do_not_call_in_templates` and `alters_data`. This keeps notebook display and
+template checks out of `on_missing`. Real keys and object attributes with these
+names still win. Use brackets, such as `data["alters_data"]`, to read an absent
+probe-named key as missing data. Other private names, including `_id`, keep
+normal safe navigation.
+
 The observer is a bystander and behaves like one:
 
 - It never changes what navigation returns.
 - Anything the callback raises is swallowed rather than surfacing at the call site, so a broken metric can't break a data read.
 - A callback that navigates missing data itself won't call itself back.
-- An explicit `None` is a value the vendor sent, not a field that vanished, so it reports nothing.
+- Reading an explicit `None` reports nothing. Navigating past it reports the
+  failed child hop once (`user.address` above); `.trace()` also names the null parent.
 - With no observer registered, a miss checks the current context and process default.
 
 A bare `daisies.on_missing(callback)` sets the process default, so a callback
@@ -739,6 +805,23 @@ new chain should enforce strict mode outside a `daisies.strict()` context.
 Chain helpers such as `.fallback()` follow their own documented return rules.
 
 ### Usage: Navigating reserved words and invalid keys
+For mappings, add a trailing underscore to read a Python keyword key:
+
+```python
+data = Chain({"from": {"id": 7}, "if": True, "with": {"node-version": 20}})
+
+print(data.from_.id.value())              # 7
+print(data.if_.value())                   # True
+print(data.with_["node-version"].value())  # 20
+print(data.from_.id.trace())              # "['from'].id: resolved"
+```
+
+A literal key such as `"from_"` wins when present, even when its value is `None`.
+Only hard Python keywords gain this alias: `id_`, `type_`, and `match_` still
+look for those exact keys. Object attributes keep their exact names.
+Diagnostics from `.trace()`, strict mode, and `on_missing` use the real keyword
+key, such as `['from']`. Square brackets always read the exact key you supply.
+
 Certain names are reserved in Python, so if your data contains keys that are reserved words or against the Python grammar,
 you can still access them by using the square bracket notation. In fact, you never have to use the dot notation if you hate it! Either way Daisies will make sure it's safe navigation.
 
