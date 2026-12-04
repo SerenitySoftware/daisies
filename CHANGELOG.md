@@ -12,6 +12,8 @@
 
 - `.require()` raises `MissingPathError` with the path's trace when a field is
   absent and returns the same chain when present, including explicit `None`.
+  The error carries the same nearby-key and parent-type hints as strict mode,
+  such as `user.emial: missing (did you mean 'email'?)`.
   Later navigation and optional fields keep their existing strictness.
 
 - `.fallback(other, on_none=True)` now skips explicit `None` values as well as
