@@ -58,7 +58,8 @@ def test_plain_objects_keep_exact_attribute_names():
     data = Chain(SimpleNamespace(**{"from": 7, "class_": 8}))
     assert data.from_.is_missing()
     assert data.class_.value() == 8
-    assert data["from"].is_missing()
+    assert data["from"].value() == 7
+    assert data["from_"].is_missing()
 
 
 @pytest.mark.parametrize("name", keyword.kwlist)

@@ -12,6 +12,7 @@ from decimal import Decimal
 from difflib import get_close_matches
 from inspect import getattr_static, isbuiltin, ismethoddescriptor
 from math import isfinite
+from numbers import Number
 from threading import Lock
 from typing import Any, TypeVar, overload
 
@@ -756,13 +757,22 @@ class Chain:
     def __getitem__(self, key: Any) -> Chain:
         self._use_as_data()
         item = _MISSING
-        if self._exists and (isdictlike(self._wrapped) or isiterable(self._wrapped)):
+        wrapped = self._wrapped
+        if self._exists and (isdictlike(wrapped) or isiterable(wrapped)):
             try:
-                item = self._wrapped[key]
+                item = wrapped[key]
             except _COERCION_FAILURES:
                 # Match property reads and value conversion: absorb data-shape
                 # failures, while errors such as RuntimeError still surface.
                 pass
+
+        if item is _MISSING and self._exists and isinstance(key, str) and wrapped is not None:
+            if not isinstance(wrapped, (str, Number)) and not isnestable(wrapped):
+                try:
+                    item = getattr(wrapped, key, _MISSING)
+                except _COERCION_FAILURES:
+                    # Match dotted property reads, including their error boundary.
+                    pass
 
         return self._navigate(f"[{key!r}]", item)
 

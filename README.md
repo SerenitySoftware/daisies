@@ -838,6 +838,22 @@ print(data.jeffrey-epstein)  # SyntaxError :(
 print(data["jeffrey-epstein"])  # "Didn't kill himself"
 ```
 
+String keys also read attributes on plain objects, including dataclasses and
+SDK response objects, so a field name can come from a variable:
+
+```python
+from types import SimpleNamespace
+
+user = Chain(SimpleNamespace(name="Ada", address=SimpleNamespace(city="Austin")))
+field = "name"
+print(user[field].value())  # Ada
+print(user["address"]["city"].value())  # Austin
+```
+
+Mappings and sequences keep their item lookup rules; scalars do not fall back
+to attributes. Missing object attributes use the same defaults, strict mode,
+`.trace()`, and `on_missing` reports as missing keys.
+
 Square brackets are as forgiving as the dots. Asking for a name on something
 that turned out to be a list, or a string, or a number — the sort of surprise a
 third party springs on you — comes back `None` rather than blowing up, and the

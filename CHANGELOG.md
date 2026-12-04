@@ -2,6 +2,10 @@
 
 ## Unreleased — next minor release
 
+- String bracket keys now read attributes on plain objects, so variable keys
+  work on dataclasses and SDK responses. Containers and scalars keep their
+  existing bracket behavior.
+
 - Failed navigation past an explicit `None` now names the null parent in
   `.trace()` and strict errors, such as `user.address: missing (user is None)`.
   `on_missing` still reports the failed child hop once.
