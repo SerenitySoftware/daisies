@@ -2,6 +2,10 @@
 
 ## Unreleased — next minor release
 
+- Failed navigation past an explicit `None` now names the null parent in
+  `.trace()` and strict errors, such as `user.address: missing (user is None)`.
+  `on_missing` still reports the failed child hop once.
+
 - `.require()` raises `MissingPathError` with the path's trace when a field is
   absent and returns the same chain when present, including explicit `None`.
   Later navigation and optional fields keep their existing strictness.
