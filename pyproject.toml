@@ -25,6 +25,9 @@ classifiers = [
 
 [project.urls]
 Repository = "https://github.com/SerenitySoftware/daisies"
+Documentation = "https://github.com/SerenitySoftware/daisies/blob/master/docs/cookbook.md"
+Changelog = "https://github.com/SerenitySoftware/daisies/blob/master/CHANGELOG.md"
+Issues = "https://github.com/SerenitySoftware/daisies/issues"
 
 [tool.poetry]
 packages = [{include = "daisies"}]
