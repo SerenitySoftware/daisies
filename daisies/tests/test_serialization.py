@@ -138,6 +138,19 @@ def test_json_encoder_fallback_repairs_enum_with_non_json_keys():
     assert json.loads(result) == expected
 
 
+def test_json_encoder_handles_enums_inside_fallback_containers():
+    class Encoder(json.JSONEncoder):
+        def default(self, obj):
+            if obj is JsonColor.RED:
+                return "custom red"
+            return super().default(obj)
+
+    assert json.loads(Chain({JsonColor.RED}).json(cls=Encoder)) == ["custom red"]
+    assert json.loads(Chain(frozenset({JsonColor.RED})).json(cls=Encoder)) == ["custom red"]
+    expected = {"2026-09-30": "2026-09-30T12:05:00"}
+    assert json.loads(Chain({JsonOuterEnum.INNER}).json(cls=Encoder)) == [expected]
+
+
 def test_json_enum_with_mixed_keys_sort_keys():
     assert Chain(JsonPayloadEnum.MIXED_KEYS).json(sort_keys=True) == '{"2": "a", "b": 1}'
 
