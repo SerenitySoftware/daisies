@@ -3,9 +3,9 @@ import math
 import sys
 import unittest
 from contextlib import suppress
-from datetime import date, datetime
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
-from enum import Enum
+from enum import Enum, IntEnum
 
 import pytest
 
@@ -67,6 +67,132 @@ class TestJsonEncoder:
         assert Chain(Decimal("1.50")).json(cls=None) == '"1.50"'
 
 
+class JsonColor(Enum):
+    RED = "red"
+    DATES = {date(2026, 9, 30)}
+
+
+class JsonNumber(IntEnum):
+    ONE = 1
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (date(2026, 9, 30), "2026-09-30"),
+        (datetime(2026, 9, 30, 12, 5), "2026-09-30T12:05:00"),
+        (datetime(2026, 9, 30, 12, 5, 0, 123, timezone.utc), "2026-09-30T12:05:00.000123+00:00"),
+        (time(12, 5), "12:05:00"),
+        (time(12, 5, tzinfo=timezone.utc), "12:05:00+00:00"),
+        ({"a"}, ["a"]),
+        (frozenset({"a"}), ["a"]),
+        (set(), []),
+        (frozenset(), []),
+        (JsonColor.RED, "red"),
+        (JsonColor.DATES, ["2026-09-30"]),
+        (JsonNumber.ONE, 1),
+        (b"hi", "b'hi'"),
+        (Decimal("1.50"), "1.50"),
+    ],
+)
+def test_json_default_conversions(value, expected):
+    assert json.loads(Chain(value).json()) == expected
+    assert json.loads(Chain({"nested": [value]}).json()) == {"nested": [expected]}
+    # Unsupported keys take the repair path without changing value handling.
+    assert json.loads(Chain({date(2026, 9, 30): value}).json()) == {"2026-09-30": expected}
+
+
+@pytest.mark.parametrize("value", [datetime(2026, 9, 30, 12, 5), time(12, 5), {"a"}, frozenset({"a"}), JsonColor.RED])
+def test_json_caller_default_overrides_conversions(value):
+    assert Chain(value).json(default=lambda obj: "custom") == '"custom"'
+    assert Chain({date(2026, 9, 30): value}).json(default=lambda obj: "custom") == '{"2026-09-30": "custom"}'
+
+
+def test_json_set_conversion_keeps_all_values_without_mutation():
+    tags = {"a", "b", "c"}
+    assert set(json.loads(Chain(tags).json())) == tags
+    assert tags == {"a", "b", "c"}
+
+
+class JsonPayloadEnum(Enum):
+    DATE_KEYS = {date(2026, 9, 30): datetime(2026, 9, 30, 12, 5)}
+    MIXED_KEYS = {"b": 1, 2: "a"}
+
+
+class JsonOuterEnum(Enum):
+    INNER = JsonPayloadEnum.DATE_KEYS
+
+
+def test_json_enum_with_non_json_keys_repairs():
+    expected = {"2026-09-30": "2026-09-30T12:05:00"}
+    assert json.loads(Chain(JsonPayloadEnum.DATE_KEYS).json()) == expected
+    assert json.loads(Chain({"nested": [JsonPayloadEnum.DATE_KEYS]}).json()) == {"nested": [expected]}
+    assert json.loads(Chain(JsonOuterEnum.INNER).json()) == expected
+    assert json.loads(Chain({JsonPayloadEnum.DATE_KEYS}).json()) == [expected]
+    assert json.loads(Chain(frozenset({JsonPayloadEnum.DATE_KEYS})).json()) == [expected]
+
+
+def test_json_encoder_fallback_repairs_enum_with_non_json_keys():
+    expected = {"k": {"2026-09-30": "2026-09-30T12:05:00"}}
+    result = Chain({"k": JsonPayloadEnum.DATE_KEYS}).json(cls=json.JSONEncoder)
+    assert json.loads(result) == expected
+
+
+def test_json_encoder_handles_enums_inside_fallback_containers():
+    class Encoder(json.JSONEncoder):
+        def default(self, obj):
+            if obj is JsonColor.RED:
+                return "custom red"
+            return super().default(obj)
+
+    assert json.loads(Chain({JsonColor.RED}).json(cls=Encoder)) == ["custom red"]
+    assert json.loads(Chain(frozenset({JsonColor.RED})).json(cls=Encoder)) == ["custom red"]
+    expected = {"2026-09-30": "2026-09-30T12:05:00"}
+    assert json.loads(Chain({JsonOuterEnum.INNER}).json(cls=Encoder)) == [expected]
+
+
+def test_json_encoder_handles_sets_inside_fallback_containers():
+    class Encoder(json.JSONEncoder):
+        def default(self, obj):
+            if isinstance(obj, (set, frozenset)) and obj == {"a"}:
+                return "custom set"
+            return super().default(obj)
+
+    class Payload(Enum):
+        SET = {"nested": {"a"}}
+        FROZENSET = {"nested": frozenset({"a"})}
+        REFUSED_SET = {"nested": {"b"}}
+        REFUSED_FROZENSET = {"nested": frozenset({"b"})}
+
+    for value in (Payload.SET, Payload.FROZENSET):
+        assert json.loads(Chain(value).json(cls=Encoder)) == {"nested": "custom set"}
+    assert json.loads(Chain({frozenset({"a"})}).json(cls=Encoder)) == ["custom set"]
+    assert json.loads(Chain(frozenset({frozenset({"a"})})).json(cls=Encoder)) == ["custom set"]
+    for value in (Payload.REFUSED_SET, Payload.REFUSED_FROZENSET):
+        assert json.loads(Chain(value).json(cls=Encoder)) == {"nested": ["b"]}
+
+
+def test_json_enum_with_mixed_keys_sort_keys():
+    assert Chain(JsonPayloadEnum.MIXED_KEYS).json(sort_keys=True) == '{"2": "a", "b": 1}'
+
+
+def test_json_enum_with_circular_value():
+    node: dict[str, object] = {"name": "root"}
+    node["self"] = node
+
+    class CyclicEnum(Enum):
+        CYCLE = node
+
+    result = json.loads(Chain(CyclicEnum.CYCLE).json())
+    assert result["name"] == "root"
+    assert result["self"].startswith("{'name': 'root'")
+
+
+def test_json_caller_default_still_sees_enum_with_date_keys_on_repair_path():
+    result = Chain({date(2026, 9, 30): JsonPayloadEnum.DATE_KEYS}).json(default=lambda obj: "custom")
+    assert result == '{"2026-09-30": "custom"}'
+
+
 class TestJson(unittest.TestCase):
     """`.json()` serializes the wrapped value to a JSON string."""
 
@@ -102,9 +228,7 @@ class TestJson(unittest.TestCase):
         assert json.loads(data.user.json()) == {"name": "Alice", "tags": ["x", "y"]}
 
     def test_unserializable_value_stringifies(self):
-        # Never-raise all the way to the door: a value json.dumps doesn't know
-        # (datetime, Decimal, set, an arbitrary object) degrades to its string
-        # form instead of raising TypeError.
+        # Values without a specific conversion keep the string fallback.
         from datetime import date
         from decimal import Decimal
 

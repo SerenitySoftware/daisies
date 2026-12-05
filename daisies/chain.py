@@ -7,9 +7,10 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields, is_dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from difflib import get_close_matches
+from enum import Enum
 from inspect import getattr_static, isbuiltin, ismethoddescriptor
 from math import isfinite
 from numbers import Number
@@ -427,34 +428,62 @@ class Chain:
         """Serialize the wrapped value to a JSON string.
 
         Never raises: a missing or ``None`` wrapped value serializes to
-        ``"null"``, and a value :func:`json.dumps` doesn't understand (a
-        ``datetime``, ``Decimal``, ``set``, …) degrades to its string form
-        rather than raising ``TypeError``. Pass your own ``default=`` to
-        override that fallback. With ``cls=``, the encoder's ``default`` runs
-        first; values it refuses with ``TypeError`` fall back to strings.
-        An explicit ``default=`` takes precedence over ``cls=``.
-        A dict *key* of one of those types degrades
-        the same way — see :func:`_json_safe`, which also covers data that
-        refers back to itself. With ``allow_nan=False``, non-finite floats
-        (``NaN``, ``Infinity``, ``-Infinity``) degrade to ``null`` as values
-        and to their string form as dict keys rather than raising
-        ``ValueError``. Extra keyword arguments are forwarded to
+        ``"null"``. Dates and times use ISO format, sets become arrays, and
+        enums use their values. Other unsupported values use their string
+        form rather than raising ``TypeError``. Pass your own ``default=`` to
+        override these conversions. With ``cls=``, the encoder's ``default``
+        runs first; values it refuses with ``TypeError`` get the same
+        conversions. An explicit ``default=`` takes precedence over ``cls=``.
+        Unsupported dict keys keep their string fallback — see
+        :func:`_json_safe`, which also covers data that refers back to
+        itself. With ``allow_nan=False``, non-finite floats (``NaN``,
+        ``Infinity``, ``-Infinity``) degrade to ``null`` as values and to
+        their string form as dict keys rather than raising ``ValueError``.
+        Extra keyword arguments are forwarded to
         :func:`json.dumps`, so ``chain.json(indent=2, sort_keys=True)`` works.
         """
         self._fail_if_strict()
-        if "default" not in kwargs:
+        builtin_default = "default" not in kwargs
+        unwrap_defaults = False
+        if builtin_default:
             encoder_cls = kwargs.get("cls")
             if encoder_cls is None:
-                kwargs["default"] = str
+                kwargs["default"] = _json_default
+                unwrap_defaults = True
             else:
                 # Use the configured encoder instance so its default method
                 # can read options such as indent and ensure_ascii.
+                repair = {
+                    "stringify_keys": bool(kwargs.get("sort_keys")),
+                    "skipkeys": bool(kwargs.get("skipkeys")),
+                    "allow_nan": bool(kwargs.get("allow_nan", True)),
+                    "unwrap_defaults": True,
+                }
+
                 class FallbackEncoder(encoder_cls):
                     def default(self, obj: Any) -> Any:
                         try:
                             return super().default(obj)
                         except TypeError:
-                            return str(obj)
+                            parent_default = super().default
+
+                            def enum_default(value: Any) -> Any:
+                                try:
+                                    return parent_default(value)
+                                except TypeError:
+                                    return _json_default(value)
+
+                            def set_default(value: Any) -> Any:
+                                try:
+                                    return parent_default(value)
+                                except TypeError:
+                                    return value
+
+                            # Converted containers may hold keys or cycles
+                            # the encoder would reject, so repair them too.
+                            return _json_safe(
+                                _json_default(obj), enum_default=enum_default, set_default=set_default, **repair
+                            )
 
                 kwargs["cls"] = FallbackEncoder
         try:
@@ -472,6 +501,7 @@ class Chain:
                     stringify_keys=bool(kwargs.get("sort_keys")),
                     skipkeys=bool(kwargs.get("skipkeys")),
                     allow_nan=bool(kwargs.get("allow_nan", True)),
+                    unwrap_defaults=unwrap_defaults,
                 ),
                 indent=indent,
                 **kwargs,
@@ -1029,6 +1059,17 @@ class Chain:
         return obj
 
 
+def _json_default(value: Any) -> Any:
+    """Convert common Python values, keeping a string fallback for the rest."""
+    if isinstance(value, (date, datetime, time)):
+        return value.isoformat()
+    if isinstance(value, (set, frozenset)):
+        return list(value)
+    if isinstance(value, Enum):
+        return value.value
+    return str(value)
+
+
 def _json_key(key: Any, *, allow_nan: bool = True) -> str:
     """Render a dict key to the exact string :func:`json.dumps` emits for it.
 
@@ -1060,13 +1101,15 @@ def _json_safe(
     stringify_keys: bool = False,
     skipkeys: bool = False,
     allow_nan: bool = True,
+    unwrap_defaults: bool = False,
+    enum_default: Callable[[Any], Any] = _json_default,
+    set_default: Callable[[Any], Any] | None = None,
 ) -> Any:
     """Rebuild ``value`` into something :func:`json.dumps` will accept.
 
     Only the shapes ``dumps`` rejects outright are rewritten. A dict key that
-    isn't a string, number, bool, or ``None`` becomes its string form — the
-    same degradation ``default=str`` already gives an unserializable *value*,
-    so a ``date`` reads as ``"2026-07-09"`` on either side of the colon. When
+    isn't a string, number, bool, or ``None`` becomes its string form, so a
+    ``date`` reads as ``"2026-07-09"`` on either side of the colon. When
     ``allow_nan=False``, a non-finite ``float`` value degrades to ``None``
     (JSON ``null``) and a non-finite ``float`` dict key degrades to its string
     form. When ``stringify_keys`` is set (for ``sort_keys=True``), every dict
@@ -1076,11 +1119,20 @@ def _json_safe(
     than the ``ValueError`` ``dumps`` raises for a circular reference; tracking
     only the current ancestors leaves shared containers intact.
 
-    Everything else is passed straight through, so a caller's own ``default=``
-    still sees exactly the values it would have seen.
+    When ``unwrap_defaults`` is set (the built-in :func:`_json_default` is in
+    use), ``Enum`` members are unwrapped to their ``.value`` and ``set`` /
+    ``frozenset`` containers are traversed as lists so non-JSON keys or cycles
+    inside them are repaired too. ``enum_default`` preserves a custom encoder's
+    handling of enum members inside those containers. ``set_default`` does the
+    same for nested sets, retaining the original container when refused so cycle
+    tracking keeps its identity. Everything else is passed straight through, so
+    a caller's own ``default=`` still sees exactly the values it would have seen.
     """
     # Iterator frames keep the walk off Python's call stack and use space
     # proportional to depth, without copying an ancestor set at every level.
+    container_types: tuple[type[Any], ...] = (
+        (dict, list, tuple, set, frozenset) if unwrap_defaults else (dict, list, tuple)
+    )
     result: list[Any] = []
     stack = [(iter([(None, value)]), result, None)]
     ancestors: set[int] = set()
@@ -1097,8 +1149,14 @@ def _json_safe(
         if isinstance(output, dict) and skipkeys and not isinstance(key, _JSON_KEY_TYPES):
             continue
 
-        # Only dict/list/tuple, exactly the containers dumps traverses.
-        is_container = isinstance(item, (dict, list, tuple))
+        if unwrap_defaults:
+            while isinstance(item, Enum):
+                item = enum_default(item)
+            if set_default is not None and isinstance(item, (set, frozenset)):
+                item = set_default(item)
+
+        # Only dict/list/tuple (plus set/frozenset when default conversions run).
+        is_container = isinstance(item, container_types)
         if id(item) in ancestors:
             repaired = str(item)
         elif is_container:
