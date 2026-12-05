@@ -151,6 +151,27 @@ def test_json_encoder_handles_enums_inside_fallback_containers():
     assert json.loads(Chain({JsonOuterEnum.INNER}).json(cls=Encoder)) == [expected]
 
 
+def test_json_encoder_handles_sets_inside_fallback_containers():
+    class Encoder(json.JSONEncoder):
+        def default(self, obj):
+            if isinstance(obj, (set, frozenset)) and obj == {"a"}:
+                return "custom set"
+            return super().default(obj)
+
+    class Payload(Enum):
+        SET = {"nested": {"a"}}
+        FROZENSET = {"nested": frozenset({"a"})}
+        REFUSED_SET = {"nested": {"b"}}
+        REFUSED_FROZENSET = {"nested": frozenset({"b"})}
+
+    for value in (Payload.SET, Payload.FROZENSET):
+        assert json.loads(Chain(value).json(cls=Encoder)) == {"nested": "custom set"}
+    assert json.loads(Chain({frozenset({"a"})}).json(cls=Encoder)) == ["custom set"]
+    assert json.loads(Chain(frozenset({frozenset({"a"})})).json(cls=Encoder)) == ["custom set"]
+    for value in (Payload.REFUSED_SET, Payload.REFUSED_FROZENSET):
+        assert json.loads(Chain(value).json(cls=Encoder)) == {"nested": ["b"]}
+
+
 def test_json_enum_with_mixed_keys_sort_keys():
     assert Chain(JsonPayloadEnum.MIXED_KEYS).json(sort_keys=True) == '{"2": "a", "b": 1}'
 

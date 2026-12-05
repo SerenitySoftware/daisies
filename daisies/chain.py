@@ -473,9 +473,17 @@ class Chain:
                                 except TypeError:
                                     return _json_default(value)
 
+                            def set_default(value: Any) -> Any:
+                                try:
+                                    return parent_default(value)
+                                except TypeError:
+                                    return value
+
                             # Converted containers may hold keys or cycles
                             # the encoder would reject, so repair them too.
-                            return _json_safe(_json_default(obj), enum_default=enum_default, **repair)
+                            return _json_safe(
+                                _json_default(obj), enum_default=enum_default, set_default=set_default, **repair
+                            )
 
                 kwargs["cls"] = FallbackEncoder
         try:
@@ -1095,6 +1103,7 @@ def _json_safe(
     allow_nan: bool = True,
     unwrap_defaults: bool = False,
     enum_default: Callable[[Any], Any] = _json_default,
+    set_default: Callable[[Any], Any] | None = None,
 ) -> Any:
     """Rebuild ``value`` into something :func:`json.dumps` will accept.
 
@@ -1114,7 +1123,9 @@ def _json_safe(
     use), ``Enum`` members are unwrapped to their ``.value`` and ``set`` /
     ``frozenset`` containers are traversed as lists so non-JSON keys or cycles
     inside them are repaired too. ``enum_default`` preserves a custom encoder's
-    handling of enum members inside those containers. Everything else is passed straight through, so
+    handling of enum members inside those containers. ``set_default`` does the
+    same for nested sets, retaining the original container when refused so cycle
+    tracking keeps its identity. Everything else is passed straight through, so
     a caller's own ``default=`` still sees exactly the values it would have seen.
     """
     # Iterator frames keep the walk off Python's call stack and use space
@@ -1141,6 +1152,8 @@ def _json_safe(
         if unwrap_defaults:
             while isinstance(item, Enum):
                 item = enum_default(item)
+            if set_default is not None and isinstance(item, (set, frozenset)):
+                item = set_default(item)
 
         # Only dict/list/tuple (plus set/frozenset when default conversions run).
         is_container = isinstance(item, container_types)
