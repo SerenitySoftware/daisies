@@ -67,7 +67,7 @@ def test_value_time_round_trips_chain_json(original, strict_mode):
     [
         "",
         "not-a-time",
-        "24:00:00",
+        "25:00:00",
         "12:60:00",
         "12:05:60",
         "-01:00:00",
@@ -113,9 +113,9 @@ def test_value_time_ambient_strictness_and_override():
         assert Chain("bad", strict=False).value(time) is None
 
 
-@pytest.mark.parametrize("raw", ["12:05:30.1", "120530", "T12:05:30", "12:05:30,123456"])
+@pytest.mark.parametrize("raw", ["12:05:30.1", "120530", "T12:05:30", "12:05:30,123456", "24:00:00"])
 def test_value_time_follows_runtime_fromisoformat_formats(raw):
-    # Python 3.11 expanded fromisoformat; follow the runtime, as date/datetime do.
+    # Accepted ISO formats vary by Python version, as they do for date/datetime.
     try:
         expected = time.fromisoformat(raw)
     except ValueError:
