@@ -24,6 +24,7 @@ classifiers = [
 ]
 
 [project.urls]
+Homepage = "https://pypi.org/project/daisies/"
 Repository = "https://github.com/SerenitySoftware/daisies"
 Documentation = "https://github.com/SerenitySoftware/daisies/blob/master/docs/cookbook.md"
 Changelog = "https://github.com/SerenitySoftware/daisies/blob/master/CHANGELOG.md"
