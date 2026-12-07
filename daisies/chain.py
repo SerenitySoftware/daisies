@@ -80,6 +80,8 @@ def _parse_iso_time(value: str) -> time:
     # Python 3.10 does not accept Z; lowercase z needs normalizing too.
     if value.endswith(("Z", "z")):
         value = f"{value[:-1]}+00:00"
+    if "Z" in value or "z" in value:
+        raise ValueError
     return time.fromisoformat(value)
 
 

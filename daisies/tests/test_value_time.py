@@ -15,7 +15,7 @@ from daisies import Chain, CoercionError, MissingPathError, on_missing, strict
         ("12", time(12)),
         ("12:05", time(12, 5)),
         ("12:05:00", time(12, 5)),
-        ("12:05:30.1", time(12, 5, 30, 100000)),
+        ("12:05:30.123", time(12, 5, 30, 123000)),
         ("12:05:30.123456", time(12, 5, 30, 123456)),
         ("12:05:30+00:00", time(12, 5, 30, tzinfo=timezone.utc)),
         ("12:05:30+05:30", time(12, 5, 30, tzinfo=timezone(timedelta(hours=5, minutes=30)))),
@@ -79,6 +79,7 @@ def test_value_time_round_trips_chain_json(original, strict_mode):
         "Z",
         "z",
         "12:05:00ZZ",
+        "12:05:00zz",
         "12:05:00+00:00Z",
         "12:05:00+00:00z",
         "12:05:00+24:00",
@@ -110,6 +111,19 @@ def test_value_time_ambient_strictness_and_override():
             Chain("bad").value(time)
         assert Chain("bad").value(time, default="fallback") == "fallback"
         assert Chain("bad", strict=False).value(time) is None
+
+
+@pytest.mark.parametrize("raw", ["12:05:30.1", "120530", "T12:05:30", "12:05:30,123456"])
+def test_value_time_follows_runtime_fromisoformat_formats(raw):
+    # Python 3.11 expanded fromisoformat; follow the runtime, as date/datetime do.
+    try:
+        expected = time.fromisoformat(raw)
+    except ValueError:
+        assert Chain(raw).value(time) is None
+        with pytest.raises(CoercionError):
+            Chain(raw, strict=True).value(time)
+    else:
+        assert Chain(raw, strict=True).value(time) == expected
 
 
 @pytest.mark.parametrize("raw", [1.5, {}, [], b"12:05:00", date(2026, 12, 7), datetime(2026, 12, 7), 24, -1])

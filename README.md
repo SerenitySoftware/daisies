@@ -289,7 +289,8 @@ Built-in `str`, `list`, `tuple`, `set`, `frozenset`, and `dict` coercions also r
 
 `.value(time)` parses ISO 8601 time strings via `time.fromisoformat()`, including
 fractions of a second and UTC offsets. A trailing `Z`/`z` means UTC on all supported
-Python versions, including Python 3.10. This lets you read back time values from
+Python versions, including Python 3.10. Other accepted formats follow your Python
+version's `time.fromisoformat()`. This lets you read back time values from
 `.json()`; invalid strings use the usual default and strict-mode rules. Non-string
 inputs keep Python's `time()` behavior, and existing time objects pass through.
 
