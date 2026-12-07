@@ -287,6 +287,20 @@ Built-in `str`, `list`, `tuple`, `set`, `frozenset`, and `dict` coercions also r
 
 `.value(datetime)` and `.value(date)` parse ISO 8601 strings via `datetime.fromisoformat()`, normalizing a trailing `Z`/`z` to `+00:00` (and taking `.date()` for `date`), so timestamps like `"2026-10-15T12:00:00Z"` work across all supported Python versions. Other invalid text or non-string values (such as epoch numbers) fall back to `default`, unless the value already matches the requested type.
 
+`.value(time)` parses ISO 8601 time strings via `time.fromisoformat()`, including
+fractions of a second and UTC offsets. A trailing `Z`/`z` means UTC on all supported
+Python versions, including Python 3.10. This lets you read back time values from
+`.json()`; invalid strings use the usual default and strict-mode rules. Non-string
+inputs keep Python's `time()` behavior, and existing time objects pass through.
+
+```python
+import json
+from datetime import time
+
+encoded = Chain(time(12, 5)).json()  # '"12:05:00"'
+assert Chain(json.loads(encoded)).value(time) == time(12, 5)
+```
+
 If a class conversion fails and the value already is an instance of that class, `.value(T)` returns the original object. This keeps dates, UUIDs, and dataclass instances from turning into defaults and reports no conversion failure, including in strict mode. Successful conversions still run: `.value(int)` on `True` returns `1`, and `.value(list)` still copies a list.
 
 Note that `default` is keyword-only: `.value(default="guest")` works, but a bare positional `.value("guest")` raises `TypeError`, because that slot is for the conversion function and a value you didn't mean to call is a bug worth hearing about.

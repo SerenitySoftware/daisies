@@ -76,6 +76,13 @@ def _parse_iso_datetime(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
+def _parse_iso_time(value: str) -> time:
+    # Python 3.10 does not accept Z; lowercase z needs normalizing too.
+    if value.endswith(("Z", "z")):
+        value = f"{value[:-1]}+00:00"
+    return time.fromisoformat(value)
+
+
 # The only key types json.dumps will take. Anything else raises TypeError, and
 # its `default=` hook is never consulted for keys — see _json_safe.
 _JSON_KEY_TYPES = (str, int, float, bool, type(None))
@@ -364,10 +371,12 @@ class Chain:
         ``str``, and ``Decimal`` inputs stay on the verbatim path. Strings
         passed to ``value(datetime)`` or ``value(date)`` are parsed via
         ``datetime.fromisoformat()`` after normalizing a trailing ``Z``/``z`` to
-        ``+00:00`` (taking ``.date()`` for ``date``); other text and non-string
-        inputs stay on the verbatim path. If a class conversion fails but the
-        value is already an instance of that class, return it unchanged without
-        reporting a failure. Successful conversions still run normally.
+        ``+00:00`` (taking ``.date()`` for ``date``). Strings passed to
+        ``value(time)`` use ``time.fromisoformat()`` with the same suffix
+        normalization. Invalid text follows the coercion failure rules;
+        non-string inputs stay on the verbatim path. If a class conversion
+        fails but the value is already an instance of that class, return it
+        unchanged without reporting a failure. Successful conversions still run normally.
         A ``type_``
         that is not callable at all is a bug in the calling code, not a shape
         the data arrived in, so it raises :class:`TypeError` — even for a
@@ -397,6 +406,8 @@ class Chain:
             if (type_ is datetime or type_ is date) and isinstance(wrapped, str):
                 parsed = _parse_iso_datetime(wrapped)
                 return parsed.date() if type_ is date else parsed
+            if type_ is time and isinstance(wrapped, str):
+                return _parse_iso_time(wrapped)
             if not _matches_coercion_kind(type_, wrapped):
                 raise TypeError
             return type_(wrapped)
