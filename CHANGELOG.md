@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `.value(time)` now parses ISO 8601 time strings, including fractional seconds,
+  UTC offsets and trailing `Z`/`z`, so time values can round-trip through `.json()`.
+  Invalid strings keep the usual default and strict-mode behavior; non-string
+  inputs keep Python's `time()` behavior and existing time objects pass through.
+
 ## 0.5.0 — 2026-12-04
 
 - String bracket keys now read attributes on plain objects, so variable keys
