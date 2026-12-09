@@ -1,11 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 — 2026-12-09
 
 - `.value(time)` now parses ISO 8601 time strings, including fractional seconds,
   UTC offsets and trailing `Z`/`z`, so time values can round-trip through `.json()`.
   Invalid strings keep the usual default and strict-mode behavior; non-string
   inputs keep Python's `time()` behavior and existing time objects pass through.
+
+- `.json()` now converts `date`, `datetime`, and `time` values to ISO 8601 strings,
+  `set` and `frozenset` values to JSON arrays, and `Enum` members to their values,
+  including nested values under fallback serialization and custom `cls=` encoders.
+
+- Added documentation, changelog, and issue tracker links to PyPI package metadata.
+
+- Tested and declared Python 3.14 support.
 
 ## 0.5.0 — 2026-12-04
 
